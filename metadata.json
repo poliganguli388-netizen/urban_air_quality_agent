@@ -1,0 +1,6 @@
+{
+  "name": "Aura — Urban Air Quality Assistant",
+  "description": "Real-time hyper-local air quality telemetry and science-backed environmental health advisory powered by Aura.",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

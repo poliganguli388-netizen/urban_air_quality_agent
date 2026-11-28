@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+@keyframes aura-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes aura-float-orb {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(10px, -12px, 0) scale(1.07);
+  }
+}
+
+@keyframes aura-float-orb-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-12px, 8px, 0) scale(0.95);
+  }
+}
+
+@keyframes aura-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aura-path-draw {
+  from {
+    stroke-dashoffset: 800;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-aura-enter {
+  animation: aura-enter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-aura-float {
+  animation: aura-float-orb 11s ease-in-out infinite;
+}
+
+.animate-aura-float-alt {
+  animation: aura-float-orb-alt 14s ease-in-out infinite;
+}
+
+.animate-aura-orbit {
+  animation: aura-orbit-spin 28s linear infinite;
+}
+
+.animate-aura-draw {
+  stroke-dasharray: 800;
+  animation: aura-path-draw 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aura-enter,
+  .animate-aura-float,
+  .animate-aura-float-alt,
+  .animate-aura-orbit,
+  .animate-aura-draw {
+    animation: none !important;
+  }
+}
+
+/* Atmospheric multi-layered app canvas */
+.aura-canvas-bg {
+  background-color: #edf2f8;
+  background-image:
+    radial-gradient(920px 520px at 8% -6%, rgba(14, 165, 233, 0.14), transparent 65%),
+    radial-gradient(760px 480px at 94% 12%, rgba(16, 185, 129, 0.11), transparent 60%),
+    radial-gradient(640px 440px at 52% 96%, rgba(99, 102, 241, 0.08), transparent 65%),
+    radial-gradient(rgba(15, 23, 42, 0.048) 1px, transparent 1px);
+  background-size: auto, auto, auto, 24px 24px;
+}
+
+.dark .aura-canvas-bg {
+  background-color: #070b14;
+  background-image:
+    radial-gradient(920px 520px at 10% -6%, rgba(14, 165, 233, 0.15), transparent 65%),
+    radial-gradient(760px 480px at 92% 10%, rgba(16, 185, 129, 0.11), transparent 60%),
+    radial-gradient(680px 460px at 50% 98%, rgba(99, 102, 241, 0.1), transparent 65%),
+    radial-gradient(rgba(148, 163, 184, 0.065) 1px, transparent 1px);
+  background-size: auto, auto, auto, 24px 24px;
+}
+
+.aura-card {
+  background-color: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(203, 213, 225, 0.72);
+  border-radius: 1rem;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 12px 30px -12px rgba(15, 23, 42, 0.08);
+  transition: box-shadow 0.25s ease, border-color 0.25s ease, transform 0.25s ease;
+}
+
+.aura-card:hover {
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.04),
+    0 16px 34px -12px rgba(15, 23, 42, 0.11);
+}
+
+.dark .aura-card {
+  background-color: rgba(17, 23, 36, 0.94);
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.6);
+}
+
+.dark .aura-card:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.aura-subcard {
+  background-color: rgba(244, 247, 251, 0.9);
+  border: 1px solid rgba(226, 232, 240, 0.8);
+  border-radius: 0.75rem;
+}
+
+.dark .aura-subcard {
+  background-color: #0b101b;
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}

@@ -1,0 +1,188 @@
+{
+  "entities": {
+    "userProfile": {
+      "title": "User Profile Preferences",
+      "description": "Stores resident air-quality demographic preference and custom prompt template for Aura.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "preferredDemographic": {
+          "type": "string",
+          "enum": ["general", "children", "seniors", "asthma", "athlete"]
+        },
+        "customPrompt": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "alertsEnabled": {
+          "type": "boolean"
+        },
+        "alertThreshold": {
+          "type": "string",
+          "enum": ["below-good", "below-moderate"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "preferredDemographic", "createdAt", "updatedAt"]
+    },
+    "userPrivateInfo": {
+      "title": "User Private Account Metadata",
+      "description": "Isolated PII storage containing verified email and display name.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "savedLocation": {
+      "title": "Saved Monitored City",
+      "description": "Pinned monitoring station saved by the resident for quick telemetry recall.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "lastAqi": {
+          "type": "number"
+        },
+        "lastCategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "latitude", "longitude", "createdAt"]
+    },
+    "savedAdvisory": {
+      "title": "Saved Aura Environmental Advisory",
+      "description": "Archived environmental health advisory snapshot stored for a resident.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "locationName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "usAqi": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "dominantPollutant": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "demographic": {
+          "type": "string",
+          "enum": ["general", "children", "seniors", "asthma", "athlete"]
+        },
+        "activity": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "markdown": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "locationName",
+        "category",
+        "dominantPollutant",
+        "demographic",
+        "markdown",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/userProfile" },
+      "description": "Root user preference document acting as parent ownership gate."
+    },
+    "/users/{userId}/private/{privateId}": {
+      "schema": { "$ref": "#/entities/userPrivateInfo" },
+      "description": "Owner-only PII record storing verified email and display name."
+    },
+    "/users/{userId}/savedLocations/{locationId}": {
+      "schema": { "$ref": "#/entities/savedLocation" },
+      "description": "Pinned monitoring cities owned by the resident."
+    },
+    "/users/{userId}/advisories/{advisoryId}": {
+      "schema": { "$ref": "#/entities/savedAdvisory" },
+      "description": "Archived Aura environmental health advisories owned by the resident."
+    }
+  }
+}

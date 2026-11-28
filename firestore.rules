@@ -1,0 +1,183 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function hasTrustedParent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function isValidDemographic(val) {
+      return val is string && val in ['general', 'children', 'seniors', 'asthma', 'athlete'];
+    }
+
+    function isValidAlertThreshold(val) {
+      return val is string && val in ['below-good', 'below-moderate'];
+    }
+
+    // Entity Validators (Anti-Update-Gap Blueprints)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'preferredDemographic', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid',
+          'preferredDemographic',
+          'customPrompt',
+          'alertsEnabled',
+          'alertThreshold',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidDemographic(data.preferredDemographic) &&
+        (!('customPrompt' in data) || (data.customPrompt is string && data.customPrompt.size() <= 12000)) &&
+        (!('alertsEnabled' in data) || data.alertsEnabled is bool) &&
+        (!('alertThreshold' in data) || isValidAlertThreshold(data.alertThreshold)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 320 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedLocation(data) {
+      return data.keys().hasAll(['uid', 'name', 'latitude', 'longitude', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'region', 'country', 'latitude', 'longitude', 'lastAqi', 'lastCategory', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        (!('region' in data) || (data.region is string && data.region.size() <= 120)) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (data.latitude is int || data.latitude is float) && data.latitude >= -90 && data.latitude <= 90 &&
+        (data.longitude is int || data.longitude is float) && data.longitude >= -180 && data.longitude <= 180 &&
+        (!('lastAqi' in data) || ((data.lastAqi is int || data.lastAqi is float) && data.lastAqi >= 0 && data.lastAqi <= 1000)) &&
+        (!('lastCategory' in data) || (data.lastCategory is string && data.lastCategory.size() <= 60)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSavedAdvisory(data) {
+      return data.keys().hasAll(['uid', 'locationName', 'category', 'dominantPollutant', 'demographic', 'markdown', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'locationName', 'usAqi', 'category', 'dominantPollutant', 'demographic', 'activity', 'markdown', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.locationName is string && data.locationName.size() > 0 && data.locationName.size() <= 120 &&
+        (!('usAqi' in data) || ((data.usAqi is int || data.usAqi is float) && data.usAqi >= 0 && data.usAqi <= 1000)) &&
+        data.category is string && data.category.size() > 0 && data.category.size() <= 60 &&
+        data.dominantPollutant is string && data.dominantPollutant.size() > 0 && data.dominantPollutant.size() <= 40 &&
+        isValidDemographic(data.demographic) &&
+        (!('activity' in data) || (data.activity is string && data.activity.size() <= 200)) &&
+        data.markdown is string && data.markdown.size() > 0 && data.markdown.size() <= 8000 &&
+        data.createdAt is timestamp;
+    }
+
+    // Root User Profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId) && existing().uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferredDemographic', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['customPrompt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferredDemographic', 'customPrompt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['alertsEnabled', 'alertThreshold', 'updatedAt'])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().uid == request.auth.uid;
+
+      // Isolated PII Subcollection
+      match /private/{privateId} {
+        allow get: if isOwner(userId) && isValidId(privateId) && hasTrustedParent(userId) && existing().uid == request.auth.uid;
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(privateId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          hasTrustedParent(userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(privateId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          hasTrustedParent(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(privateId) && hasTrustedParent(userId);
+      }
+
+      // Saved Monitored Cities
+      match /savedLocations/{locationId} {
+        allow get: if isOwner(userId) && isValidId(locationId) && hasTrustedParent(userId) && existing().uid == request.auth.uid;
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(locationId) &&
+          isValidSavedLocation(incoming()) &&
+          hasTrustedParent(userId) &&
+          incoming().createdAt == request.time;
+        allow update: if isOwner(userId) &&
+          isValidId(locationId) &&
+          isValidSavedLocation(incoming()) &&
+          hasTrustedParent(userId) &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastAqi', 'lastCategory']);
+        allow delete: if isOwner(userId) && isValidId(locationId) && hasTrustedParent(userId) && existing().uid == request.auth.uid;
+      }
+
+      // Saved Advisory Snapshots
+      match /advisories/{advisoryId} {
+        allow get: if isOwner(userId) && isValidId(advisoryId) && hasTrustedParent(userId) && existing().uid == request.auth.uid;
+        allow list: if isOwner(userId) && existing().uid == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(advisoryId) &&
+          isValidSavedAdvisory(incoming()) &&
+          hasTrustedParent(userId) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(advisoryId) && hasTrustedParent(userId) && existing().uid == request.auth.uid;
+      }
+    }
+  }
+}
