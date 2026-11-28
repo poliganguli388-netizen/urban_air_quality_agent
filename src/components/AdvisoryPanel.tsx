@@ -150,6 +150,7 @@ export function AdvisoryPanel({
               <button
                 key={opt.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() => onDemographicChange(opt.id)}
                 title={opt.description}
                 className={`px-3 py-2 text-xs font-semibold rounded-xl border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
@@ -256,6 +257,7 @@ export function AdvisoryPanel({
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={format === tab.id}
                   onClick={() => setFormat(tab.id)}
                   className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                     format === tab.id
@@ -272,6 +274,7 @@ export function AdvisoryPanel({
               <>
                 <button
                   type="button"
+                  aria-pressed={compareOpen}
                   onClick={() => {
                     const nextOpen = !compareOpen;
                     setCompareOpen(nextOpen);
@@ -291,6 +294,7 @@ export function AdvisoryPanel({
                 </button>
                 <button
                   type="button"
+                  aria-live="polite"
                   onClick={handleCopy}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-[#0B0F18] border border-slate-200/80 dark:border-white/[0.08] hover:bg-slate-100 dark:hover:bg-white/[0.06] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
                 >
@@ -314,6 +318,7 @@ export function AdvisoryPanel({
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={compareDemo === opt.id}
                     onClick={() => void handleRunCompare(opt.id)}
                     disabled={isComparing}
                     className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
@@ -329,7 +334,9 @@ export function AdvisoryPanel({
             </div>
 
             {compareError && (
-              <p className="text-xs text-rose-700 dark:text-rose-400">{compareError}</p>
+              <p role="alert" className="text-xs text-rose-700 dark:text-rose-400">
+                {compareError}
+              </p>
             )}
 
             {isComparing ? (
@@ -366,9 +373,12 @@ export function AdvisoryPanel({
         )}
 
         {/* Body Content */}
-        <div className="p-5 sm:p-6">
+        <div className="p-5 sm:p-6" aria-live="polite" aria-busy={isGenerating}>
           {advisoryError && (
-            <div className="p-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-sm text-rose-800 dark:text-rose-300">
+            <div
+              role="alert"
+              className="p-4 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-sm text-rose-800 dark:text-rose-300"
+            >
               <p className="font-semibold">Advisory Generation Error</p>
               <p className="mt-1 text-xs">{advisoryError}</p>
             </div>

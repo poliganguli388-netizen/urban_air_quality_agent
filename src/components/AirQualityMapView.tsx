@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { QUICK_CITIES, getAqiMeta } from '../constants/auraDefaults';
 import type { AirQualitySnapshot } from '../types/airQuality';
+import { sanitizeExternalUrl } from '../utils/validation';
 
 interface AirQualityMapViewProps {
   snapshot: AirQualitySnapshot | null;
@@ -403,16 +404,20 @@ function MapCanvasController({
               >
                 Route Here
               </button>
-              {selectedRefuge.googleMapsURI && (
-                <a
-                  href={selectedRefuge.googleMapsURI}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 underline"
-                >
-                  Google Maps <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
+              {(() => {
+                const safeMapsUri = sanitizeExternalUrl(selectedRefuge.googleMapsURI);
+                if (!safeMapsUri) return null;
+                return (
+                  <a
+                    href={safeMapsUri}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 underline"
+                  >
+                    Google Maps <ExternalLink className="w-3 h-3" />
+                  </a>
+                );
+              })()}
             </div>
           </div>
         </InfoWindow>
@@ -646,6 +651,7 @@ export function AirQualityMapView({ snapshot, onSelectCity }: AirQualityMapViewP
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
+                  aria-pressed={refugeFilter === 'outdoor'}
                   onClick={() => setRefugeFilter('outdoor')}
                   className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                     refugeFilter === 'outdoor'
@@ -658,6 +664,7 @@ export function AirQualityMapView({ snapshot, onSelectCity }: AirQualityMapViewP
                 </button>
                 <button
                   type="button"
+                  aria-pressed={refugeFilter === 'indoor'}
                   onClick={() => setRefugeFilter('indoor')}
                   className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                     refugeFilter === 'indoor'
@@ -701,6 +708,7 @@ export function AirQualityMapView({ snapshot, onSelectCity }: AirQualityMapViewP
                   <button
                     key={tm}
                     type="button"
+                    aria-pressed={travelMode === tm}
                     onClick={() => setTravelMode(tm)}
                     className={`px-2 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer ${
                       travelMode === tm

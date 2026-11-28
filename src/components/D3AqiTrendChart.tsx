@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type MouseEvent } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import * as d3 from 'd3';
 import { ArrowDown, ArrowUp, Minus } from 'lucide-react';
 import { getAqiMeta } from '../constants/auraDefaults';
@@ -131,6 +131,25 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
     setHoverIdx(Math.max(0, Math.min(parsedPoints.length - 1, idx)));
   };
 
+  const handleChartKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (parsedPoints.length === 0) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setHoverIdx((prev) => (prev === null ? 0 : Math.min(parsedPoints.length - 1, prev + 1)));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setHoverIdx((prev) => (prev === null ? parsedPoints.length - 1 : Math.max(0, prev - 1)));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHoverIdx(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setHoverIdx(parsedPoints.length - 1);
+    } else if (e.key === 'Escape') {
+      setHoverIdx(null);
+    }
+  };
+
   const activePoint =
     hoverIdx !== null ? parsedPoints[hoverIdx] : parsedPoints[0];
   const activeMeta = getAqiMeta(activePoint?.usAqi ?? null);
@@ -202,7 +221,10 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
       </div>
 
       {/* Interactive Crosshair HUD */}
-      <div className="aura-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+      <div
+        aria-live="polite"
+        className="aura-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums"
+      >
         <span className="text-slate-600 dark:text-slate-300">
           {hoverIdx !== null ? 'Selected' : 'Start'} {formatTimeLabel(activePoint.date)}
         </span>
@@ -222,9 +244,12 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
       {/* D3 SVG Line Chart */}
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        tabIndex={0}
         role="img"
-        aria-label="24-hour US AQI trend line chart"
-        className="w-full h-auto cursor-crosshair select-none overflow-visible"
+        aria-label="24-hour US AQI trend line chart. Use left and right arrow keys to inspect each hour."
+        className="w-full h-auto cursor-crosshair select-none overflow-visible rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+        onKeyDown={handleChartKeyDown}
+        onBlur={() => setHoverIdx(null)}
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>

@@ -1,0 +1,19 @@
+# Walkthrough — Code Quality, Security, Efficiency, Testing & Accessibility Hardening
+
+## Architecture & Improvements Summary
+- **Shared Validation & Pure Logic (`/src/utils/validation.ts`)**: Consolidated coordinate bounds (`validateCoordinates`), demographic profile allowlisting (`isValidDemographicProfile`), bounded string clamping (`clampString`), numeric range assertions (`isFiniteInRange`), external link scheme validation (`sanitizeExternalUrl`), and trailing 6-hour AQI series calculation (`build6HourAqiSeries`) for reuse across server and client.
+- **Efficiency**: Added bounded in-memory TTL caches (`TtlCache`) for `/api/geocode`, `/api/reverse-geocode`, and `/api/air-quality`, added 10-second `AbortSignal.timeout` on upstream Open-Meteo and BigDataCloud fetches, and wired client `AbortController` cancellation plus `useMemo` in `App.tsx`, `LocationToolbar.tsx`, and `HourlyForecastChart.tsx`.
+- **Accessibility**: Added a skip-to-main-content link, `main` focus landmark, `aria-current="page"` navigation states, `aria-pressed` toggle states, `aria-live="polite"` status regions, keyboard-accessible city combobox/listbox navigation (`ArrowDown`/`ArrowUp`/`Enter`/`Escape`), keyboard-scrubbable SVG charts (`HourlyForecastChart.tsx`, `D3AqiTrendChart.tsx`, `AqiSparkline.tsx`), and `:focus-visible` outlines.
+- **Automated Testing (`/tests/*.test.ts`)**: Added `npm test` (`node --test tests/*.test.ts`) covering input validation, URL sanitization, 6-hour sparkline logic, alert threshold breaches, and Firestore security invariants.
+
+# Security Summary
+- **Input Validation & Bounds Enforcement**: All coordinate queries (`lat` in `[-90, 90]`, `lon` in `[-180, 180]`), demographic profile fields, prompt lengths (max 12,000 chars), chat histories (max 12 turns), exposure log metrics, and benchmark payload ranges are strictly validated server-side in `server.ts`.
+- **External Link Sanitization**: Grounded web search citations (`/api/search-alerts`, `VoiceAndSearchPanel.tsx`) and Google Maps refuge links (`AirQualityMapView.tsx`) pass through `sanitizeExternalUrl()`, allowing only `http:` and `https:` URLs and blocking `javascript:`, `data:`, and `vbscript:` schemes.
+- **API Rate Limiting & Security Headers**: Added per-IP sliding-window rate limiting on Gemini-backed routes (`/api/advisory`, `/api/chat`, `/api/evaluate-prompt`, `/api/refine-prompt`, `/api/search-alerts`) with `429` + `Retry-After` responses, removed `x-powered-by`, and added `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, and production `Strict-Transport-Security` headers.
+- **WebSocket Upgrade & Frame Guards**: Restricted `/live` WebSocket upgrades to matching `Origin`/`Host` headers, capped `maxPayload` at 256 KB, and bounded incoming audio chunks and text nudges before forwarding to Gemini Live.
+- **Dependencies (`bun audit`)**: Audited dependencies; runtime and direct packages have zero high-severity direct findings, with 3 transitive tooling advisories (`@grpc/grpc-js` under Firebase SDKs and `esbuild` under Vite/Drizzle dev tooling).
+
+## PoC Verification
+- **Invalid Coordinate Input Probe**: Requesting `/api/air-quality?lat=999&lon=0` fails fast with HTTP `400 Bad Request` (`{"error":"Valid latitude (-90..90) and longitude (-180..180) are required."}`) instead of forwarding malformed coordinates upstream.
+- **Unsafe Link Scheme Probe**: `sanitizeExternalUrl('javascript:alert(1)')` and `sanitizeExternalUrl('data:text/html,<script>')` return `null`, verified by `tests/validation.test.ts`, preventing unsafe `href` rendering in search citations and map info windows.
+- **Firestore Security Invariants**: Verified via `npx eslint firestore.rules` (0 errors) and `tests/firestoreRulesSpec.test.ts` that root default-deny, `email_verified` gating, `hasTrustedParent`, exact `keys().hasOnly(...)` allowlists, and `request.time` timestamp locks remain intact.

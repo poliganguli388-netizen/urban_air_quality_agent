@@ -1,5 +1,6 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { HourlyPoint } from '../types/airQuality';
+import { build6HourAqiSeries, type SparklinePoint } from '../utils/validation';
 
 interface AqiSparklineProps {
   previousHourly?: HourlyPoint[];
@@ -8,11 +9,6 @@ interface AqiSparklineProps {
   observedAt: string;
   strokeStart: string;
   strokeEnd: string;
-}
-
-interface SparkPoint {
-  time: string;
-  aqi: number;
 }
 
 function formatShortHour(iso: string): string {
@@ -58,33 +54,16 @@ export function AqiSparkline({
   const areaId = useId();
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const series = useMemo<SparkPoint[]>(() => {
-    const prior = (previousHourly ?? [])
-      .filter((p): p is HourlyPoint & { usAqi: number } => typeof p.usAqi === 'number' && !Number.isNaN(p.usAqi))
-      .slice(-6)
-      .map((p) => ({ time: p.time, aqi: Math.round(p.usAqi) }));
-
-    if (prior.length > 0) {
-      if (currentAqi !== null && !Number.isNaN(currentAqi)) {
-        const currentHourKey = observedAt.slice(0, 13);
-        const lastHourKey = prior[prior.length - 1].time.slice(0, 13);
-        if (currentHourKey && lastHourKey === currentHourKey) {
-          prior[prior.length - 1] = { time: observedAt, aqi: Math.round(currentAqi) };
-        } else {
-          prior.push({ time: observedAt, aqi: Math.round(currentAqi) });
-        }
-      }
-      return prior;
-    }
-
-    // Fallback when historical lookback is unavailable
-    const fallback = (hourly ?? [])
-      .filter((p): p is HourlyPoint & { usAqi: number } => typeof p.usAqi === 'number' && !Number.isNaN(p.usAqi))
-      .slice(0, 6)
-      .map((p) => ({ time: p.time, aqi: Math.round(p.usAqi) }));
-
-    return fallback;
-  }, [previousHourly, hourly, currentAqi, observedAt]);
+  const series = useMemo<SparklinePoint[]>(
+    () =>
+      build6HourAqiSeries({
+        previousHourly,
+        hourly,
+        currentAqi,
+        observedAt,
+      }),
+    [previousHourly, hourly, currentAqi, observedAt]
+  );
 
   const width = 72;
   const height = 26;
@@ -144,8 +123,31 @@ export function AqiSparkline({
     return 'text-slate-500 dark:text-slate-400';
   })();
 
+  const handleKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (coords.length < 2) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setHoverIndex((prev) =>
+        prev === null ? 0 : Math.min(coords.length - 1, prev + 1)
+      );
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setHoverIndex((prev) =>
+        prev === null ? coords.length - 1 : Math.max(0, prev - 1)
+      );
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHoverIndex(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setHoverIndex(coords.length - 1);
+    } else if (e.key === 'Escape') {
+      setHoverIndex(null);
+    }
+  };
+
   const ariaLabel = hasTrend
-    ? `6-hour US AQI trend from ${firstVal} to ${lastVal}`
+    ? `6-hour US AQI trend from ${firstVal} to ${lastVal}. Use left or right arrow keys to inspect hours.`
     : '6-hour US AQI trend unavailable';
 
   return (
@@ -158,8 +160,11 @@ export function AqiSparkline({
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
+        tabIndex={hasTrend ? 0 : -1}
         aria-label={ariaLabel}
-        className="overflow-visible cursor-crosshair"
+        onKeyDown={handleKeyDown}
+        onBlur={() => setHoverIndex(null)}
+        className="overflow-visible cursor-crosshair rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
         onMouseMove={(e) => {
           if (coords.length < 2) return;
           const rect = e.currentTarget.getBoundingClientRect();
@@ -185,7 +190,6 @@ export function AqiSparkline({
 
         {hasTrend ? (
           <>
-            {/* Baseline reference from start of 6h window */}
             <line
               x1={padX}
               y1={coords[0].y}
@@ -195,11 +199,7 @@ export function AqiSparkline({
               strokeDasharray="2 2"
               className="stroke-slate-300/80 dark:stroke-white/15"
             />
-
-            {/* Soft gradient area fill */}
             <path d={areaPath} fill={`url(#${areaId})`} />
-
-            {/* 6-hour AQI curve */}
             <path
               d={linePath}
               fill="none"
@@ -209,8 +209,6 @@ export function AqiSparkline({
               strokeLinejoin="round"
               className="animate-aura-draw"
             />
-
-            {/* Hover crosshair or current terminal node */}
             {activePoint ? (
               <>
                 <line
@@ -255,6 +253,7 @@ export function AqiSparkline({
       </svg>
 
       <span
+        aria-live="polite"
         className={`mt-0.5 text-[10px] font-mono tabular-nums font-semibold leading-none whitespace-nowrap transition-colors ${trendToneClass}`}
       >
         {trendSummaryText}

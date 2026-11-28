@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { AdvisoryPanel } from './components/AdvisoryPanel';
 import { AirQualityAlertPanel } from './components/AirQualityAlertPanel';
@@ -107,6 +107,8 @@ export default function App() {
 
   const advisoryRequestIdRef = useRef(0);
   const telemetryRequestIdRef = useRef(0);
+  const advisoryAbortRef = useRef<AbortController | null>(null);
+  const telemetryAbortRef = useRef<AbortController | null>(null);
 
   // Threshold-based browser notification alert state
   const [initialAlertPrefs] = useState(readStoredAlertPrefs);
@@ -173,6 +175,10 @@ export default function App() {
       targetActivity: string,
       targetPrompt: string
     ) => {
+      advisoryAbortRef.current?.abort();
+      const controller = new AbortController();
+      advisoryAbortRef.current = controller;
+
       const reqId = ++advisoryRequestIdRef.current;
       setIsGenerating(true);
       setAdvisoryError(null);
@@ -181,6 +187,7 @@ export default function App() {
         const res = await fetch('/api/advisory', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             airQuality: targetSnapshot,
             demographic: targetDemographic,
@@ -195,6 +202,7 @@ export default function App() {
         }
         setAdvisory(data);
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         if (reqId !== advisoryRequestIdRef.current) return;
         setAdvisoryError(err instanceof Error ? err.message : 'Failed to generate advisory.');
       } finally {
@@ -206,9 +214,13 @@ export default function App() {
     []
   );
 
-  // Fetch live air quality from /api/air-quality (with race-condition request guard & fresh refs)
+  // Fetch live air quality from /api/air-quality (with AbortController & race-condition guard)
   const loadLiveTelemetry = useCallback(
     async (loc: typeof selectedLocation) => {
+      telemetryAbortRef.current?.abort();
+      const controller = new AbortController();
+      telemetryAbortRef.current = controller;
+
       const reqId = ++telemetryRequestIdRef.current;
       setIsTelemetryLoading(true);
       setTelemetryError(null);
@@ -221,7 +233,9 @@ export default function App() {
         if (loc.region) params.set('region', loc.region);
         if (loc.country) params.set('country', loc.country);
 
-        const res = await fetch(`/api/air-quality?${params.toString()}`);
+        const res = await fetch(`/api/air-quality?${params.toString()}`, {
+          signal: controller.signal,
+        });
         const data = (await res.json()) as AirQualitySnapshot & { error?: string };
         if (reqId !== telemetryRequestIdRef.current) return;
         if (!res.ok) {
@@ -236,6 +250,7 @@ export default function App() {
           systemPromptRef.current
         );
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         if (reqId !== telemetryRequestIdRef.current) return;
         setTelemetryError(
           err instanceof Error ? err.message : 'Unable to fetch air quality telemetry.'
@@ -249,9 +264,13 @@ export default function App() {
     [generateAdvisory]
   );
 
-  // Initial load on mount
+  // Initial load & unmount abort cleanup
   useEffect(() => {
     void loadLiveTelemetry(QUICK_CITIES[0]);
+    return () => {
+      telemetryAbortRef.current?.abort();
+      advisoryAbortRef.current?.abort();
+    };
   }, [loadLiveTelemetry]);
 
   const handleSelectLocation = (loc: typeof selectedLocation) => {
@@ -560,7 +579,7 @@ export default function App() {
     setRecentAlerts((prev) => [alertRecord, ...prev].slice(0, 5));
   }, [alertsEnabled, alertThreshold, snapshot]);
 
-  const ambientBackgroundTheme = (() => {
+  const ambientBackgroundTheme = useMemo(() => {
     const aqi = snapshot?.usAqi;
     if (aqi === null || aqi === undefined) {
       return {
@@ -595,10 +614,16 @@ export default function App() {
       orbTop: 'bg-rose-400/22 dark:bg-rose-500/16',
       orbBottom: 'bg-fuchsia-400/18 dark:bg-purple-500/14',
     };
-  })();
+  }, [snapshot?.usAqi]);
 
   return (
     <div className="min-h-screen aura-canvas-bg text-slate-900 dark:text-slate-100 flex flex-col transition-colors relative overflow-x-clip">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:bg-slate-900 focus:text-white dark:focus:bg-sky-500 dark:focus:text-slate-950 focus:rounded-xl focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -653,7 +678,11 @@ export default function App() {
             isLocating={isLocating}
           />
 
-          <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5 focus:outline-none"
+          >
             {activeAlertBanner && (
               <div
                 role="alert"
@@ -686,7 +715,11 @@ export default function App() {
             )}
 
             {geoNotice && (
-              <div className="px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/50 rounded-2xl flex items-center justify-between gap-4">
+              <div
+                role="status"
+                aria-live="polite"
+                className="px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/50 rounded-2xl flex items-center justify-between gap-4"
+              >
                 <span>{geoNotice}</span>
                 <button
                   type="button"

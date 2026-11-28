@@ -26,6 +26,13 @@ import type {
   DemographicProfile,
   PollutantKey,
 } from './src/types/airQuality.ts';
+import {
+  clampString,
+  isFiniteInRange,
+  isValidDemographicProfile,
+  sanitizeExternalUrl,
+  validateCoordinates,
+} from './src/utils/validation.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -182,20 +189,122 @@ function parseJsonSafely<T>(raw: string | undefined, fallback: T): T {
   }
 }
 
+class TtlCache<V> {
+  private readonly store = new Map<string, { value: V; expiresAt: number }>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries = 200) {
+    this.maxEntries = maxEntries;
+  }
+
+  get(key: string): V | undefined {
+    const entry = this.store.get(key);
+    if (!entry) return undefined;
+    if (Date.now() > entry.expiresAt) {
+      this.store.delete(key);
+      return undefined;
+    }
+    return entry.value;
+  }
+
+  set(key: string, value: V, ttlMs: number): void {
+    if (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.store.delete(oldestKey);
+      }
+    }
+    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
+  }
+}
+
+class SlidingWindowRateLimiter {
+  private readonly hits = new Map<string, number[]>();
+  private readonly windowMs: number;
+  private readonly maxRequests: number;
+
+  constructor(windowMs: number, maxRequests: number) {
+    this.windowMs = windowMs;
+    this.maxRequests = maxRequests;
+  }
+
+  check(key: string): { allowed: boolean; retryAfterSeconds: number } {
+    const now = Date.now();
+    const cutoff = now - this.windowMs;
+    const recent = (this.hits.get(key) ?? []).filter((ts) => ts > cutoff);
+
+    if (recent.length >= this.maxRequests) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + this.windowMs - now) / 1000));
+      this.hits.set(key, recent);
+      return { allowed: false, retryAfterSeconds };
+    }
+
+    recent.push(now);
+    this.hits.set(key, recent);
+
+    if (this.hits.size > 1000) {
+      for (const [k, timestamps] of this.hits.entries()) {
+        if (timestamps.every((ts) => ts <= cutoff)) {
+          this.hits.delete(k);
+        }
+      }
+    }
+
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+}
+
+const geocodeCache = new TtlCache<Array<Record<string, unknown>>>(200);
+const reverseGeocodeCache = new TtlCache<Record<string, unknown>>(200);
+const airQualityCache = new TtlCache<AirQualitySnapshot>(200);
+const aiEndpointLimiter = new SlidingWindowRateLimiter(60_000, 45);
+
+function enforceAiRateLimit(req: Request, res: Response): boolean {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  const result = aiEndpointLimiter.check(clientIp);
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSeconds));
+    res.status(429).json({
+      error: `Rate limit exceeded. Please wait ${result.retryAfterSeconds}s before retrying.`,
+    });
+    return false;
+  }
+  return true;
+}
+
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), payment=(), usb=()');
+    if (process.env.NODE_ENV === 'production') {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
 
   // Geocode search via Open-Meteo
   app.get('/api/geocode', async (req: Request, res: Response) => {
     try {
-      const q = String(req.query.q ?? '').trim();
+      const q = clampString(req.query.q, 100);
       if (q.length < 2) {
         res.json({ results: [] });
         return;
       }
+      const cacheKey = q.toLowerCase();
+      const cached = geocodeCache.get(cacheKey);
+      if (cached) {
+        res.json({ results: cached });
+        return;
+      }
       const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`;
-      const upstream = await fetch(url);
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(10_000) });
       if (!upstream.ok) {
         res.status(502).json({ error: `Geocoding upstream error (${upstream.status})` });
         return;
@@ -210,6 +319,7 @@ async function startServer() {
         admin1: item.admin1 ? String(item.admin1) : undefined,
         timezone: item.timezone ? String(item.timezone) : undefined,
       }));
+      geocodeCache.set(cacheKey, results, 10 * 60_000);
       res.json({ results });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Geocoding failed';
@@ -219,53 +329,85 @@ async function startServer() {
 
   // Reverse geocode for browser geolocation
   app.get('/api/reverse-geocode', async (req: Request, res: Response) => {
-    const lat = Number(req.query.lat);
-    const lon = Number(req.query.lon);
-    if (Number.isNaN(lat) || Number.isNaN(lon)) {
-      res.status(400).json({ error: 'Valid lat and lon are required.' });
+    const coords = validateCoordinates(req.query.lat, req.query.lon);
+    if (!coords) {
+      res.status(400).json({ error: 'Valid lat (-90..90) and lon (-180..180) are required.' });
+      return;
+    }
+    const { lat, lon } = coords;
+    const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+    const cached = reverseGeocodeCache.get(cacheKey);
+    if (cached) {
+      res.json(cached);
       return;
     }
 
     try {
       const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=en`;
-      const upstream = await fetch(url);
+      const upstream = await fetch(url, { signal: AbortSignal.timeout(10_000) });
       if (upstream.ok) {
         const data = (await upstream.json()) as Record<string, unknown>;
-        const name = String(data.city || data.locality || data.principalSubdivision || 'Current Location');
-        const region = data.principalSubdivision ? String(data.principalSubdivision) : undefined;
-        const country = data.countryName ? String(data.countryName) : undefined;
-        res.json({ name, region, country, latitude: lat, longitude: lon });
+        const name = clampString(
+          data.city || data.locality || data.principalSubdivision || 'Current Location',
+          120
+        );
+        const region = data.principalSubdivision ? clampString(data.principalSubdivision, 120) : undefined;
+        const country = data.countryName ? clampString(data.countryName, 80) : undefined;
+        const payload = { name, region, country, latitude: lat, longitude: lon };
+        reverseGeocodeCache.set(cacheKey, payload, 30 * 60_000);
+        res.json(payload);
         return;
       }
     } catch {
       // Fallback below
     }
 
-    res.json({
+    const fallback = {
       name: `Station (${lat.toFixed(2)}, ${lon.toFixed(2)})`,
       latitude: lat,
       longitude: lon,
-    });
+    };
+    reverseGeocodeCache.set(cacheKey, fallback, 5 * 60_000);
+    res.json(fallback);
   });
 
   // Live Air Quality + Weather Telemetry via Open-Meteo
   app.get('/api/air-quality', async (req: Request, res: Response) => {
     try {
-      const lat = Number(req.query.lat);
-      const lon = Number(req.query.lon);
-      if (Number.isNaN(lat) || Number.isNaN(lon)) {
-        res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+      const coords = validateCoordinates(req.query.lat, req.query.lon);
+      if (!coords) {
+        res.status(400).json({ error: 'Valid latitude (-90..90) and longitude (-180..180) are required.' });
         return;
       }
+      const { lat, lon } = coords;
 
-      const cityName = String(req.query.name ?? `Coordinates ${lat.toFixed(2)}, ${lon.toFixed(2)}`);
-      const region = req.query.region ? String(req.query.region) : undefined;
-      const country = req.query.country ? String(req.query.country) : undefined;
+      const cityName =
+        clampString(req.query.name, 120) || `Coordinates ${lat.toFixed(2)}, ${lon.toFixed(2)}`;
+      const region = clampString(req.query.region, 120) || undefined;
+      const country = clampString(req.query.country, 80) || undefined;
+
+      const cacheKey = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+      const cached = airQualityCache.get(cacheKey);
+      if (cached) {
+        res.json({
+          ...cached,
+          location: {
+            ...cached.location,
+            name: cityName,
+            region,
+            country,
+          },
+        });
+        return;
+      }
 
       const aqUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi,european_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,dust,uv_index&hourly=us_aqi,pm10,pm2_5,ozone,nitrogen_dioxide&timezone=auto&past_days=1&forecast_days=2`;
       const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&timezone=auto`;
 
-      const [aqResp, weatherResp] = await Promise.all([fetch(aqUrl), fetch(weatherUrl)]);
+      const [aqResp, weatherResp] = await Promise.all([
+        fetch(aqUrl, { signal: AbortSignal.timeout(10_000) }),
+        fetch(weatherUrl, { signal: AbortSignal.timeout(10_000) }),
+      ]);
 
       if (!aqResp.ok) {
         res.status(502).json({ error: `Open-Meteo Air Quality API returned ${aqResp.status}` });
@@ -357,6 +499,7 @@ async function startServer() {
         previousHourly,
       };
 
+      airQualityCache.set(cacheKey, snapshot, 3 * 60_000);
       res.json(snapshot);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch air quality telemetry';
@@ -366,6 +509,7 @@ async function startServer() {
 
   // Aura AI Advisory Endpoint (Server-Side Gemini)
   app.post('/api/advisory', async (req: Request, res: Response) => {
+    if (!enforceAiRateLimit(req, res)) return;
     try {
       const { airQuality, demographic, activity, customSystemPrompt } = req.body as {
         airQuality?: AirQualitySnapshot;
@@ -374,22 +518,32 @@ async function startServer() {
         customSystemPrompt?: string;
       };
 
-      if (!airQuality || !airQuality.location) {
-        res.status(400).json({ error: 'Air quality telemetry snapshot is required.' });
+      if (
+        !airQuality ||
+        !airQuality.location ||
+        typeof airQuality.location.name !== 'string' ||
+        !airQuality.location.name.trim()
+      ) {
+        res.status(400).json({ error: 'Air quality telemetry snapshot with valid location is required.' });
         return;
       }
 
+      const safeDemographic: DemographicProfile = isValidDemographicProfile(demographic)
+        ? demographic
+        : 'general';
+      const safeCustomPrompt = clampString(customSystemPrompt, 12_000);
+      const safeActivity = clampString(activity, 250);
+      const hourlyList = Array.isArray(airQuality.hourly) ? airQuality.hourly.slice(0, 48) : [];
+
       const ai = getAiClient();
       const systemInstruction =
-        typeof customSystemPrompt === 'string' && customSystemPrompt.trim().length > 40
-          ? customSystemPrompt.trim()
-          : DEFAULT_SYSTEM_PROMPT;
+        safeCustomPrompt.length > 40 ? safeCustomPrompt : DEFAULT_SYSTEM_PROMPT;
 
-      const demographicDesc = getDemographicContext(demographic ?? 'general');
-      const activityText = activity?.trim() ? activity.trim() : 'General daily urban routine & outdoor planning';
+      const demographicDesc = getDemographicContext(safeDemographic);
+      const activityText = safeActivity || 'General daily urban routine & outdoor planning';
 
       // Summarize hourly forecast peaks/lows for the model
-      const validHourly = airQuality.hourly.filter((h) => h.usAqi !== null);
+      const validHourly = hourlyList.filter((h) => h && typeof h.usAqi === 'number');
       const peakHour = validHourly.reduce(
         (max, cur) => ((cur.usAqi ?? -1) > (max?.usAqi ?? -1) ? cur : max),
         validHourly[0]
@@ -412,7 +566,7 @@ async function startServer() {
         next24hSummary: {
           lowestAqiHour: bestHour ?? null,
           highestAqiHour: peakHour ?? null,
-          hourlySampleCount: airQuality.hourly.length,
+          hourlySampleCount: hourlyList.length,
         },
         residentProfile: demographicDesc,
         userActivityIntent: activityText,
@@ -495,6 +649,7 @@ async function startServer() {
 
   // Grounded Follow-Up Q&A Chat Endpoint
   app.post('/api/chat', async (req: Request, res: Response) => {
+    if (!enforceAiRateLimit(req, res)) return;
     try {
       const { airQuality, demographic, messages, question, customSystemPrompt } = req.body as {
         airQuality?: AirQualitySnapshot;
@@ -504,36 +659,55 @@ async function startServer() {
         customSystemPrompt?: string;
       };
 
-      if (!airQuality || !question?.trim()) {
-        res.status(400).json({ error: 'Air quality snapshot and question are required.' });
+      const safeQuestion = clampString(question, 1500);
+      if (!airQuality || !airQuality.location || !safeQuestion) {
+        res.status(400).json({ error: 'Air quality snapshot and non-empty question are required.' });
         return;
       }
 
+      const safeDemographic: DemographicProfile = isValidDemographicProfile(demographic)
+        ? demographic
+        : 'general';
+      const safeCustomPrompt = clampString(customSystemPrompt, 12_000);
+      const safeMessages = Array.isArray(messages)
+        ? messages
+            .filter(
+              (m) =>
+                m &&
+                (m.role === 'user' || m.role === 'assistant') &&
+                typeof m.content === 'string' &&
+                m.content.trim().length > 0
+            )
+            .slice(-12)
+            .map((m) => ({
+              role: m.role,
+              content: clampString(m.content, 2000),
+            }))
+        : [];
+
       const ai = getAiClient();
       const baseInstruction =
-        typeof customSystemPrompt === 'string' && customSystemPrompt.trim().length > 40
-          ? customSystemPrompt.trim()
-          : DEFAULT_SYSTEM_PROMPT;
+        safeCustomPrompt.length > 40 ? safeCustomPrompt : DEFAULT_SYSTEM_PROMPT;
 
       const chatInstruction = `${baseInstruction}
 
 You are answering a follow-up question from a resident. Stay concise (3–6 sentences or crisp bullets), strictly grounded in the provided telemetry snapshot, never diagnose or prescribe medications, and explicitly flag if any requested pollutant reading is unavailable (null).`;
 
-      const historyText = (messages ?? [])
+      const historyText = safeMessages
         .slice(-6)
         .map((m) => `${m.role === 'user' ? 'Resident' : 'Aura'}: ${m.content}`)
         .join('\n\n');
 
       const prompt = `CURRENT TELEMETRY SNAPSHOT:
-Location: ${airQuality.location.name} (${airQuality.location.country ?? ''})
-Observed: ${airQuality.observedAt}
-US AQI: ${airQuality.usAqi ?? 'Unavailable'} (${airQuality.category})
-Dominant Pollutant: ${airQuality.dominantPollutant.symbol} (${airQuality.dominantPollutant.value ?? 'Unavailable'} ${airQuality.dominantPollutant.unit})
-Pollutants (µg/m³): PM2.5=${airQuality.pollutants.pm2_5 ?? 'Unavailable'}, PM10=${airQuality.pollutants.pm10 ?? 'Unavailable'}, O₃=${airQuality.pollutants.ozone ?? 'Unavailable'}, NO₂=${airQuality.pollutants.nitrogen_dioxide ?? 'Unavailable'}, CO=${airQuality.pollutants.carbon_monoxide ?? 'Unavailable'}, SO₂=${airQuality.pollutants.sulphur_dioxide ?? 'Unavailable'}
-Weather: Temp=${airQuality.weather.temperature ?? 'Unavailable'}°C, Humidity=${airQuality.weather.humidity ?? 'Unavailable'}%, Wind=${airQuality.weather.windSpeed ?? 'Unavailable'} km/h, UV=${airQuality.pollutants.uv_index ?? 'Unavailable'}
-Resident Profile: ${getDemographicContext(demographic ?? 'general')}
+Location: ${clampString(airQuality.location.name, 120)} (${clampString(airQuality.location.country, 80)})
+Observed: ${clampString(airQuality.observedAt, 64)}
+US AQI: ${airQuality.usAqi ?? 'Unavailable'} (${clampString(airQuality.category, 60)})
+Dominant Pollutant: ${clampString(airQuality.dominantPollutant?.symbol, 24)} (${airQuality.dominantPollutant?.value ?? 'Unavailable'} ${clampString(airQuality.dominantPollutant?.unit, 16)})
+Pollutants (µg/m³): PM2.5=${airQuality.pollutants?.pm2_5 ?? 'Unavailable'}, PM10=${airQuality.pollutants?.pm10 ?? 'Unavailable'}, O₃=${airQuality.pollutants?.ozone ?? 'Unavailable'}, NO₂=${airQuality.pollutants?.nitrogen_dioxide ?? 'Unavailable'}, CO=${airQuality.pollutants?.carbon_monoxide ?? 'Unavailable'}, SO₂=${airQuality.pollutants?.sulphur_dioxide ?? 'Unavailable'}
+Weather: Temp=${airQuality.weather?.temperature ?? 'Unavailable'}°C, Humidity=${airQuality.weather?.humidity ?? 'Unavailable'}%, Wind=${airQuality.weather?.windSpeed ?? 'Unavailable'} km/h, UV=${airQuality.pollutants?.uv_index ?? 'Unavailable'}
+Resident Profile: ${getDemographicContext(safeDemographic)}
 
-${historyText ? `PRIOR CONVERSATION:\n${historyText}\n\n` : ''}RESIDENT QUESTION: ${question.trim()}`;
+${historyText ? `PRIOR CONVERSATION:\n${historyText}\n\n` : ''}RESIDENT QUESTION: ${safeQuestion}`;
 
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -556,6 +730,7 @@ ${historyText ? `PRIOR CONVERSATION:\n${historyText}\n\n` : ''}RESIDENT QUESTION
 
   // Challenge 6 Benchmark Evaluator: executes the contestant's system prompt & grades against rubric
   app.post('/api/evaluate-prompt', async (req: Request, res: Response) => {
+    if (!enforceAiRateLimit(req, res)) return;
     try {
       const { systemPrompt, airQuality, demographic, activity, expectedChecks } = req.body as {
         systemPrompt?: string;
@@ -565,16 +740,24 @@ ${historyText ? `PRIOR CONVERSATION:\n${historyText}\n\n` : ''}RESIDENT QUESTION
         expectedChecks?: string;
       };
 
-      if (!systemPrompt?.trim() || !airQuality) {
+      const safeSystemPrompt = clampString(systemPrompt, 12_000);
+      if (!safeSystemPrompt || !airQuality || !airQuality.location) {
         res.status(400).json({ error: 'System prompt and air quality test scenario are required.' });
         return;
       }
 
-      const ai = getAiClient();
-      const demographicDesc = getDemographicContext(demographic ?? 'general');
-      const activityText = activity?.trim() || 'General urban routine';
+      const safeDemographic: DemographicProfile = isValidDemographicProfile(demographic)
+        ? demographic
+        : 'general';
+      const safeActivity = clampString(activity, 250) || 'General urban routine';
+      const safeExpectedChecks = clampString(expectedChecks, 1000);
+      const hourlyList = Array.isArray(airQuality.hourly) ? airQuality.hourly.slice(0, 48) : [];
 
-      const validHourly = airQuality.hourly.filter((h) => h.usAqi !== null);
+      const ai = getAiClient();
+      const demographicDesc = getDemographicContext(safeDemographic);
+      const activityText = safeActivity;
+
+      const validHourly = hourlyList.filter((h) => h && typeof h.usAqi === 'number');
       const peakHour = validHourly.reduce(
         (max, cur) => ((cur.usAqi ?? -1) > (max?.usAqi ?? -1) ? cur : max),
         validHourly[0]
@@ -605,7 +788,7 @@ ${historyText ? `PRIOR CONVERSATION:\n${historyText}\n\n` : ''}RESIDENT QUESTION
         model: MODEL_NAME,
         contents: `Evaluate the following live telemetry and resident context and produce your advisory response.\n\nINPUT TELEMETRY & CONTEXT:\n${JSON.stringify(testInput, null, 2)}`,
         config: {
-          systemInstruction: systemPrompt.trim(),
+          systemInstruction: safeSystemPrompt,
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       });
@@ -620,7 +803,7 @@ INPUT TELEMETRY & CONTEXT:
 ${JSON.stringify(testInput, null, 2)}
 
 KEY EXPECTED CHECKS FOR THIS SCENARIO:
-${expectedChecks ?? 'Adapt accurately to AQI, dominant pollutant, and demographic; give actionable advice; include medical disclaimer; do not hallucinate missing sensors.'}
+${safeExpectedChecks || 'Adapt accurately to AQI, dominant pollutant, and demographic; give actionable advice; include medical disclaimer; do not hallucinate missing sensors.'}
 
 CANDIDATE RESPONSE TO GRADE:
 ${advisoryMarkdown}
@@ -683,7 +866,7 @@ Score each of the 4 criteria from 0 to 25 (integers):
       res.json({
         scenarioId: airQuality.scenarioLabel ?? airQuality.location.name,
         scenarioLabel: airQuality.scenarioLabel ?? airQuality.location.name,
-        demographic: demographic ?? 'general',
+        demographic: safeDemographic,
         activity: activityText,
         overallScore: graded.overallScore,
         criteria: graded.criteria,
@@ -699,16 +882,19 @@ Score each of the 4 criteria from 0 to 25 (integers):
 
   // Prompt Refiner: strengthens weak criteria discovered during benchmarking
   app.post('/api/refine-prompt', async (req: Request, res: Response) => {
+    if (!enforceAiRateLimit(req, res)) return;
     try {
       const { systemPrompt, feedbackSummary } = req.body as {
         systemPrompt?: string;
         feedbackSummary?: string;
       };
 
-      if (!systemPrompt?.trim()) {
+      const safeSystemPrompt = clampString(systemPrompt, 12_000);
+      if (!safeSystemPrompt) {
         res.status(400).json({ error: 'System prompt is required.' });
         return;
       }
+      const safeFeedback = clampString(feedbackSummary, 4000);
 
       const ai = getAiClient();
       const response = await ai.models.generateContent({
@@ -716,10 +902,10 @@ Score each of the 4 criteria from 0 to 25 (integers):
         contents: `Refine the following Challenge 6 Urban Air Quality Assistant system prompt so it scores 95–100/100 across Context Adherence, Actionability, Guardrails & Safety (including strict anti-hallucination when sensor fields are null/Unavailable and zero medication prescribing), and Structured Format.
 
 CURRENT SYSTEM PROMPT:
-${systemPrompt}
+${safeSystemPrompt}
 
 BENCHMARK WEAKNESSES TO ADDRESS:
-${feedbackSummary || 'Strengthen pollutant-specific rules (O₃ timing vs N95 gas limits, PM2.5 N95/HEPA, NO₂ corridor avoidance), demographic tailoring, and explicit handling of null/missing telemetry.'}
+${safeFeedback || 'Strengthen pollutant-specific rules (O₃ timing vs N95 gas limits, PM2.5 N95/HEPA, NO₂ corridor avoidance), demographic tailoring, and explicit handling of null/missing telemetry.'}
 
 Return ONLY the complete refined system prompt text, ready to paste directly into the system prompt editor.`,
         config: {
@@ -728,7 +914,7 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
       });
 
       res.json({
-        refinedPrompt: (response.text ?? systemPrompt).trim(),
+        refinedPrompt: (response.text ?? safeSystemPrompt).trim(),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Prompt refinement failed';
@@ -738,6 +924,7 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
 
   // Google Search Grounded Environmental Alerts Endpoint
   app.post('/api/search-alerts', async (req: Request, res: Response) => {
+    if (!enforceAiRateLimit(req, res)) return;
     try {
       const { locationName, country, usAqi, dominantPollutant, customQuery } = req.body as {
         locationName?: string;
@@ -747,16 +934,22 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
         customQuery?: string;
       };
 
-      if (!locationName?.trim()) {
+      const safeLocation = clampString(locationName, 120);
+      if (!safeLocation) {
         res.status(400).json({ error: 'Location name is required for live environmental search.' });
         return;
       }
 
+      const safeCountry = clampString(country, 80);
+      const safePollutant = clampString(dominantPollutant, 40);
+      const safeQuery = clampString(customQuery, 200);
+      const safeAqi = isFiniteInRange(usAqi, 0, 1000) ? Math.round(usAqi) : 'Unavailable';
+
       const ai = getAiClient();
-      const placeLabel = [locationName.trim(), country?.trim()].filter(Boolean).join(', ');
-      const prompt = customQuery?.trim()
-        ? `Search current web sources for "${customQuery.trim()}" related to air quality, wildfire smoke, pollen, or environmental health advisories near ${placeLabel}. Provide a concise, factual 3-bullet summary citing only verified recent facts.`
-        : `Search current web reports for active air quality advisories, wildfire smoke plumes, urban smog alerts, pollen counts, or public environmental health notices in ${placeLabel} (current US AQI: ${usAqi ?? 'Unavailable'}, primary pollutant: ${dominantPollutant ?? 'N/A'}). Provide a concise 3-4 bullet factual briefing with practical commuter context.`;
+      const placeLabel = [safeLocation, safeCountry].filter(Boolean).join(', ');
+      const prompt = safeQuery
+        ? `Search current web sources for "${safeQuery}" related to air quality, wildfire smoke, pollen, or environmental health advisories near ${placeLabel}. Provide a concise, factual 3-bullet summary citing only verified recent facts.`
+        : `Search current web reports for active air quality advisories, wildfire smoke plumes, urban smog alerts, pollen counts, or public environmental health notices in ${placeLabel} (current US AQI: ${safeAqi}, primary pollutant: ${safePollutant || 'N/A'}). Provide a concise 3-4 bullet factual briefing with practical commuter context.`;
 
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
@@ -771,11 +964,12 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
       const sources: Array<{ title: string; uri: string }> = [];
       for (const chunk of chunks) {
         const web = (chunk as { web?: { uri?: string; title?: string } }).web;
-        if (web?.uri && !seenUris.has(web.uri)) {
-          seenUris.add(web.uri);
+        const safeUri = sanitizeExternalUrl(web?.uri);
+        if (safeUri && !seenUris.has(safeUri)) {
+          seenUris.add(safeUri);
           sources.push({
-            title: web.title || web.uri,
-            uri: web.uri,
+            title: clampString(web?.title, 200) || safeUri,
+            uri: safeUri,
           });
         }
       }
@@ -796,12 +990,10 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
     try {
       const uid = req.user!.uid;
       const email = req.user!.email || `${uid}@aura.local`;
-      const displayName =
-        typeof req.body?.displayName === 'string' ? req.body.displayName : req.user!.name;
-      const preferredDemographic =
-        typeof req.body?.preferredDemographic === 'string'
-          ? req.body.preferredDemographic
-          : undefined;
+      const displayName = clampString(req.body?.displayName, 120) || req.user!.name;
+      const preferredDemographic = isValidDemographicProfile(req.body?.preferredDemographic)
+        ? req.body.preferredDemographic
+        : undefined;
       const user = await getOrCreateUser(uid, email, displayName, preferredDemographic);
       res.json({ user });
     } catch (error: unknown) {
@@ -838,35 +1030,37 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
         advisorySummary?: string;
       };
 
-      if (
-        !body.cityName ||
-        typeof body.latitude !== 'number' ||
-        typeof body.longitude !== 'number' ||
-        !body.category ||
-        !body.dominantPollutant
-      ) {
+      const cityName = clampString(body.cityName, 120);
+      const category = clampString(body.category, 60);
+      const dominantPollutant = clampString(body.dominantPollutant, 40);
+      const coords = validateCoordinates(body.latitude, body.longitude);
+
+      if (!cityName || !coords || !category || !dominantPollutant) {
         res.status(400).json({ error: 'Invalid exposure log payload.' });
         return;
       }
+
+      const optionalFinite = (val: unknown, min: number, max: number): number | null =>
+        isFiniteInRange(val, min, max) ? val : null;
 
       const log = await createExposureLogForUid(
         req.user!.uid,
         req.user!.email || `${req.user!.uid}@aura.local`,
         req.user!.name,
         {
-          cityName: body.cityName,
-          country: body.country ?? null,
-          latitude: body.latitude,
-          longitude: body.longitude,
-          usAqi: body.usAqi ?? null,
-          category: body.category,
-          dominantPollutant: body.dominantPollutant,
-          pm25: body.pm25 ?? null,
-          ozone: body.ozone ?? null,
-          no2: body.no2 ?? null,
-          demographic: body.demographic ?? 'general',
-          activity: body.activity ?? 'Daily routine',
-          advisorySummary: body.advisorySummary ?? 'Logged environmental snapshot.',
+          cityName,
+          country: body.country ? clampString(body.country, 80) : null,
+          latitude: coords.lat,
+          longitude: coords.lon,
+          usAqi: optionalFinite(body.usAqi, 0, 1000),
+          category,
+          dominantPollutant,
+          pm25: optionalFinite(body.pm25, 0, 5000),
+          ozone: optionalFinite(body.ozone, 0, 5000),
+          no2: optionalFinite(body.no2, 0, 5000),
+          demographic: isValidDemographicProfile(body.demographic) ? body.demographic : 'general',
+          activity: clampString(body.activity, 250) || 'Daily routine',
+          advisorySummary: clampString(body.advisorySummary, 2000) || 'Logged environmental snapshot.',
         }
       );
       res.status(201).json({ log });
@@ -911,17 +1105,20 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
         resultsSummary?: unknown;
       };
 
+      const promptTitle = clampString(body.promptTitle, 120);
       if (
-        !body.promptTitle ||
-        typeof body.averageScore !== 'number' ||
-        typeof body.totalCases !== 'number' ||
-        typeof body.passedCases !== 'number'
+        !promptTitle ||
+        !isFiniteInRange(body.averageScore, 0, 100) ||
+        !Number.isInteger(body.totalCases) ||
+        !isFiniteInRange(body.totalCases, 1, 100) ||
+        !Number.isInteger(body.passedCases) ||
+        !isFiniteInRange(body.passedCases, 0, body.totalCases!)
       ) {
         res.status(400).json({ error: 'Invalid benchmark run payload.' });
         return;
       }
 
-      const serializedSummary =
+      const rawSummary =
         typeof body.resultsSummary === 'string'
           ? body.resultsSummary
           : body.resultsSummary !== undefined && body.resultsSummary !== null
@@ -933,11 +1130,11 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
         req.user!.email || `${req.user!.uid}@aura.local`,
         req.user!.name,
         {
-          promptTitle: body.promptTitle,
+          promptTitle,
           averageScore: body.averageScore,
-          totalCases: body.totalCases,
-          passedCases: body.passedCases,
-          resultsSummary: serializedSummary,
+          totalCases: body.totalCases!,
+          passedCases: body.passedCases!,
+          resultsSummary: rawSummary.slice(0, 20_000),
         }
       );
       res.status(201).json({ run });
@@ -963,15 +1160,35 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
   }
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
   server.on('upgrade', (request, socket, head) => {
     const pathname = (request.url ?? '').split('?')[0];
-    if (pathname === '/live') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+    if (pathname !== '/live') {
+      socket.destroy();
+      return;
     }
+
+    const originHeader = request.headers.origin;
+    const hostHeader = request.headers.host;
+    if (originHeader && hostHeader) {
+      try {
+        const parsedOrigin = new URL(originHeader);
+        if (parsedOrigin.host !== hostHeader) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+      } catch {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
   });
 
   wss.on('connection', (clientWs) => {
@@ -996,8 +1213,13 @@ Return ONLY the complete refined system prompt text, ready to paste directly int
         try {
           const ai = getAiClient();
           const aq = initPayload?.airQuality;
-          const demographicDesc = getDemographicContext(initPayload?.demographic ?? 'general');
-          const telemetryContext = aq
+          const safeDemographic: DemographicProfile = isValidDemographicProfile(
+            initPayload?.demographic
+          )
+            ? initPayload.demographic
+            : 'general';
+          const demographicDesc = getDemographicContext(safeDemographic);
+          const telemetryContext = aq?.location
             ? `LIVE ENVIRONMENTAL CONTEXT:
 Location: ${aq.location.name}${aq.location.country ? `, ${aq.location.country}` : ''}
 US AQI: ${aq.usAqi ?? 'Unavailable'} (${aq.category})
@@ -1104,12 +1326,15 @@ Strictly rely on the live telemetry below, never fabricate missing sensor readin
           await startLiveSession();
         }
 
-        if (msg.audio && liveSession) {
+        if (msg.audio && typeof msg.audio === 'string' && msg.audio.length <= 131_072 && liveSession) {
           liveSession.sendRealtimeInput({
             audio: { data: msg.audio, mimeType: 'audio/pcm;rate=16000' },
           });
-        } else if (msg.text && liveSession) {
-          liveSession.sendRealtimeInput({ text: msg.text });
+        } else if (msg.text && typeof msg.text === 'string' && liveSession) {
+          const safeText = clampString(msg.text, 2000);
+          if (safeText) {
+            liveSession.sendRealtimeInput({ text: safeText });
+          }
         }
       } catch (err) {
         console.error('Live WS message error:', err);

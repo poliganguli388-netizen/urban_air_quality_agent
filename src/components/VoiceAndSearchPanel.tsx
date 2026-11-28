@@ -12,6 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { AirQualitySnapshot, DemographicProfile } from '../types/airQuality';
+import { sanitizeExternalUrl } from '../utils/validation';
 
 interface VoiceAndSearchPanelProps {
   snapshot: AirQualitySnapshot | null;
@@ -442,6 +443,7 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
             {liveStatus === 'connected' && (
               <button
                 type="button"
+                aria-pressed={isMuted}
                 onClick={() => setIsMuted((m) => !m)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border cursor-pointer ${
                   isMuted
@@ -468,13 +470,21 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
         </div>
 
         {liveError && (
-          <div className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300">
+          <div
+            role="status"
+            aria-live="polite"
+            className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300"
+          >
             {liveError}
           </div>
         )}
 
         {/* Live Transcript Stream */}
-        <div className="aura-subcard p-3.5 h-72 overflow-y-auto space-y-2.5">
+        <div
+          aria-live="polite"
+          aria-label="Live voice conversation transcript"
+          className="aura-subcard p-3.5 h-72 overflow-y-auto space-y-2.5"
+        >
           {transcript.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 px-6">
               <p className="font-semibold text-slate-700 dark:text-slate-300">
@@ -588,12 +598,15 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
         </div>
 
         {searchError && (
-          <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300">
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300"
+          >
             {searchError}
           </div>
         )}
 
-        <div className="aura-subcard p-4 min-h-[260px] space-y-4">
+        <div aria-live="polite" className="aura-subcard p-4 min-h-[260px] space-y-4">
           {isSearching ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
               <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
@@ -611,19 +624,23 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
                     Grounded Web Sources ({alertData.sources.length})
                   </div>
                   <ul className="space-y-1.5">
-                    {alertData.sources.slice(0, 6).map((src) => (
-                      <li key={src.uri}>
-                        <a
-                          href={src.uri}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-400 hover:underline break-all"
-                        >
-                          <ExternalLink className="w-3 h-3 shrink-0" />
-                          <span>{src.title}</span>
-                        </a>
-                      </li>
-                    ))}
+                    {alertData.sources.slice(0, 6).map((src) => {
+                      const safeHref = sanitizeExternalUrl(src.uri);
+                      if (!safeHref) return null;
+                      return (
+                        <li key={safeHref}>
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs text-sky-700 dark:text-sky-400 hover:underline break-all"
+                          >
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                            <span>{src.title}</span>
+                          </a>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { HourlyPoint } from '../types/airQuality';
 
 interface HourlyForecastChartProps {
@@ -13,7 +13,76 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [overlay, setOverlay] = useState<OverlayMetric>('ozone');
 
-  if (!hourly || hourly.length === 0) {
+  const width = 560;
+  const height = 180;
+  const padL = 36;
+  const padR = 14;
+  const padT = 16;
+  const padB = 26;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
+
+  const geometry = useMemo(() => {
+    if (!hourly || hourly.length === 0) return null;
+
+    const aqiValues = hourly.map((h) => h.usAqi).filter((v): v is number => v !== null);
+    const maxAqi = Math.max(100, ...aqiValues, 50);
+
+    const overlayValues = hourly
+      .map((h) => h[overlay])
+      .filter((v): v is number => v !== null);
+    const maxOverlay = Math.max(40, ...overlayValues);
+
+    const xFor = (i: number) =>
+      padL + (hourly.length > 1 ? (i / (hourly.length - 1)) * innerW : innerW / 2);
+    const yAqi = (v: number) => padT + innerH - Math.min(1, v / maxAqi) * innerH;
+    const yOverlay = (v: number) => padT + innerH - Math.min(1, v / maxOverlay) * innerH;
+
+    const validAqiCoords: { x: number; y: number; pt: HourlyPoint; idx: number }[] = [];
+    hourly.forEach((pt, i) => {
+      if (pt.usAqi !== null) {
+        validAqiCoords.push({ x: xFor(i), y: yAqi(pt.usAqi), pt, idx: i });
+      }
+    });
+
+    const aqiPath = validAqiCoords
+      .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+      .join(' ');
+
+    const aqiAreaPath =
+      validAqiCoords.length >= 2
+        ? `${aqiPath} L ${validAqiCoords[validAqiCoords.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${validAqiCoords[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
+        : '';
+
+    const overlayPath = hourly
+      .map((pt, i) => {
+        const val = pt[overlay];
+        if (val === null) return '';
+        return `${i === 0 ? 'M' : 'L'} ${xFor(i).toFixed(1)} ${yOverlay(val).toFixed(1)}`;
+      })
+      .filter(Boolean)
+      .join(' ');
+
+    let bestCoord: (typeof validAqiCoords)[number] | null = null;
+    let peakCoord: (typeof validAqiCoords)[number] | null = null;
+    for (const c of validAqiCoords) {
+      if (!bestCoord || (c.pt.usAqi ?? 9999) < (bestCoord.pt.usAqi ?? 9999)) bestCoord = c;
+      if (!peakCoord || (c.pt.usAqi ?? -1) > (peakCoord.pt.usAqi ?? -1)) peakCoord = c;
+    }
+
+    return {
+      maxAqi,
+      xFor,
+      yAqi,
+      aqiPath,
+      aqiAreaPath,
+      overlayPath,
+      bestCoord,
+      peakCoord,
+    };
+  }, [hourly, overlay, innerW, innerH]);
+
+  if (!hourly || hourly.length === 0 || !geometry) {
     return (
       <div className="aura-card p-5">
         <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -26,65 +95,31 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
     );
   }
 
-  const width = 560;
-  const height = 180;
-  const padL = 36;
-  const padR = 14;
-  const padT = 16;
-  const padB = 26;
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-
-  const aqiValues = hourly.map((h) => h.usAqi).filter((v): v is number => v !== null);
-  const maxAqi = Math.max(100, ...aqiValues, 50);
-
-  const overlayValues = hourly
-    .map((h) => h[overlay])
-    .filter((v): v is number => v !== null);
-  const maxOverlay = Math.max(40, ...overlayValues);
-
-  const xFor = (i: number) =>
-    padL + (hourly.length > 1 ? (i / (hourly.length - 1)) * innerW : innerW / 2);
-  const yAqi = (v: number) => padT + innerH - Math.min(1, v / maxAqi) * innerH;
-  const yOverlay = (v: number) => padT + innerH - Math.min(1, v / maxOverlay) * innerH;
-
-  const validAqiCoords: { x: number; y: number; pt: HourlyPoint; idx: number }[] = [];
-  hourly.forEach((pt, i) => {
-    if (pt.usAqi !== null) {
-      validAqiCoords.push({ x: xFor(i), y: yAqi(pt.usAqi), pt, idx: i });
-    }
-  });
-
-  const aqiPath = validAqiCoords
-    .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-    .join(' ');
-
-  const aqiAreaPath =
-    validAqiCoords.length >= 2
-      ? `${aqiPath} L ${validAqiCoords[validAqiCoords.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${validAqiCoords[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
-      : '';
-
-  const overlayPath = hourly
-    .map((pt, i) => {
-      const val = pt[overlay];
-      if (val === null) return '';
-      return `${i === 0 ? 'M' : 'L'} ${xFor(i).toFixed(1)} ${yOverlay(val).toFixed(1)}`;
-    })
-    .filter(Boolean)
-    .join(' ');
-
-  // Find best (lowest AQI) & peak (highest AQI) hour
-  let bestCoord: (typeof validAqiCoords)[number] | null = null;
-  let peakCoord: (typeof validAqiCoords)[number] | null = null;
-  for (const c of validAqiCoords) {
-    if (!bestCoord || (c.pt.usAqi ?? 9999) < (bestCoord.pt.usAqi ?? 9999)) bestCoord = c;
-    if (!peakCoord || (c.pt.usAqi ?? -1) > (peakCoord.pt.usAqi ?? -1)) peakCoord = c;
-  }
+  const { maxAqi, xFor, yAqi, aqiPath, aqiAreaPath, overlayPath, bestCoord, peakCoord } = geometry;
 
   const formatHour = (iso: string) => {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  };
+
+  const handleChartKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (hourly.length === 0) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      setHoverIdx((prev) => (prev === null ? 0 : Math.min(hourly.length - 1, prev + 1)));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      setHoverIdx((prev) => (prev === null ? hourly.length - 1 : Math.max(0, prev - 1)));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHoverIdx(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setHoverIdx(hourly.length - 1);
+    } else if (e.key === 'Escape') {
+      setHoverIdx(null);
+    }
   };
 
   const activeIdx = hoverIdx !== null ? hoverIdx : 0;
@@ -157,6 +192,7 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
             <button
               key={item.id}
               type="button"
+              aria-pressed={overlay === item.id}
               onClick={() => setOverlay(item.id)}
               className={`px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                 overlay === item.id
@@ -171,7 +207,10 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
       </div>
 
       {/* Live Crosshair Readout Strip */}
-      <div className="aura-subcard mb-2 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+      <div
+        aria-live="polite"
+        className="aura-subcard mb-2 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums"
+      >
         <span className="text-slate-600 dark:text-slate-300">
           {hoverIdx !== null ? `Probe ${formatHour(activePoint.time)}` : `Now ${formatHour(activePoint.time)}`}
         </span>
@@ -189,7 +228,12 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
       <div className="relative">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-auto cursor-crosshair select-none"
+          tabIndex={0}
+          role="img"
+          aria-label={`24-hour dispersion forecast chart for US AQI and ${overlayLabel}. Use left and right arrow keys to inspect each hour.`}
+          className="w-full h-auto cursor-crosshair select-none rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+          onKeyDown={handleChartKeyDown}
+          onBlur={() => setHoverIdx(null)}
           onMouseLeave={() => setHoverIdx(null)}
         >
           <defs>
