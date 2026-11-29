@@ -1,16 +1,18 @@
 import express, { type Express } from 'express';
-import { createAiRouter } from './aiRoutes.ts';
+import { createAiRouter, type AiModelClient } from './aiRoutes.ts';
 import {
   applySecurityHeaders,
   createRateLimitMiddleware,
   SlidingWindowRateLimiter,
 } from './cacheAndRateLimit.ts';
-import { createHistoryRouter } from './historyRoutes.ts';
+import { createHistoryRouter, type HistoryRouterDeps } from './historyRoutes.ts';
 import { createTelemetryRouter } from './telemetryRoutes.ts';
 
 export interface CreateAppOptions {
   aiRateLimitMaxRequests?: number;
   aiRateLimitWindowMs?: number;
+  aiClientProvider?: () => AiModelClient;
+  historyDeps?: HistoryRouterDeps;
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
@@ -27,8 +29,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const aiRateLimitMiddleware = createRateLimitMiddleware(aiLimiter);
 
   app.use(createTelemetryRouter());
-  app.use(createAiRouter(aiRateLimitMiddleware));
-  app.use(createHistoryRouter());
+  app.use(createAiRouter(aiRateLimitMiddleware, options.aiClientProvider));
+  app.use(createHistoryRouter(options.historyDeps));
 
   return app;
 }

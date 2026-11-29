@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LocateFixed, Moon, Search, Sun, X } from 'lucide-react';
 import { QUICK_CITIES, STRESS_SCENARIOS } from '../constants/auraDefaults';
 import type { GeocodeResult } from '../types/airQuality';
+import { fetchJson } from '../utils/apiClient';
 
 interface LocationToolbarProps {
   mode: 'live' | 'simulator';
@@ -63,15 +64,13 @@ export function LocationToolbar({
     const timer = setTimeout(async () => {
       setIsSearching(true);
       try {
-        const res = await fetch(`/api/geocode?q=${encodeURIComponent(trimmed)}`, {
-          signal: controller.signal,
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { results?: GeocodeResult[] };
-          setResults(data.results ?? []);
-          setHighlightedIdx(-1);
-          setShowDropdown(true);
-        }
+        const data = await fetchJson<{ results?: GeocodeResult[] }>(
+          `/api/geocode?q=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
+        );
+        setResults(data.results ?? []);
+        setHighlightedIdx(-1);
+        setShowDropdown(true);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setResults([]);

@@ -1,4 +1,4 @@
-import { Router, type Response } from 'express';
+import { Router, type RequestHandler, type Response } from 'express';
 import {
   createBenchmarkRunForUid,
   createExposureLogForUid,
@@ -16,35 +16,67 @@ import {
 } from '../utils/validation.ts';
 import { sendApiError } from './cacheAndRateLimit.ts';
 
-export function createHistoryRouter(): Router {
-  const router = Router();
+export interface HistoryRouterDeps {
+  authMiddleware?: RequestHandler;
+  getOrCreateUser?: typeof getOrCreateUser;
+  listExposureLogsForUid?: typeof listExposureLogsForUid;
+  createExposureLogForUid?: typeof createExposureLogForUid;
+  deleteExposureLogForUid?: typeof deleteExposureLogForUid;
+  listBenchmarkRunsForUid?: typeof listBenchmarkRunsForUid;
+  createBenchmarkRunForUid?: typeof createBenchmarkRunForUid;
+}
 
-  router.post('/api/auth/sync', requireAuth, async (req: AuthRequest, res: Response) => {
+export function createHistoryRouter(deps: HistoryRouterDeps = {}): Router {
+  const router = Router();
+  const authGuard = deps.authMiddleware ?? requireAuth;
+  const upsertUser = deps.getOrCreateUser ?? getOrCreateUser;
+  const listLogs = deps.listExposureLogsForUid ?? listExposureLogsForUid;
+  const createLog = deps.createExposureLogForUid ?? createExposureLogForUid;
+  const deleteLog = deps.deleteExposureLogForUid ?? deleteExposureLogForUid;
+  const listBenchmarks = deps.listBenchmarkRunsForUid ?? listBenchmarkRunsForUid;
+  const createBenchmark = deps.createBenchmarkRunForUid ?? createBenchmarkRunForUid;
+
+  router.post('/api/auth/sync', authGuard, async (req: AuthRequest, res: Response) => {
     try {
-      const uid = req.user!.uid;
-      const email = req.user!.email || `${uid}@aura.local`;
-      const displayName = clampString(req.body?.displayName, 120) || req.user!.name;
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const email = authUser.email || `${authUser.uid}@aura.local`;
+      const displayName = clampString(req.body?.displayName, 120) || authUser.name;
       const preferredDemographic = isValidDemographicProfile(req.body?.preferredDemographic)
         ? req.body.preferredDemographic
         : undefined;
-      const user = await getOrCreateUser(uid, email, displayName, preferredDemographic);
+      const user = await upsertUser(authUser.uid, email, displayName, preferredDemographic);
       res.json({ user });
     } catch (error: unknown) {
       sendApiError(res, error, 'Profile synchronization failed.');
     }
   });
 
-  router.get('/api/history/logs', requireAuth, async (req: AuthRequest, res: Response) => {
+  router.get('/api/history/logs', authGuard, async (req: AuthRequest, res: Response) => {
     try {
-      const logs = await listExposureLogsForUid(req.user!.uid);
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const logs = await listLogs(authUser.uid);
       res.json({ logs });
     } catch (error: unknown) {
       sendApiError(res, error, 'Failed to load exposure logs.');
     }
   });
 
-  router.post('/api/history/logs', requireAuth, async (req: AuthRequest, res: Response) => {
+  router.post('/api/history/logs', authGuard, async (req: AuthRequest, res: Response) => {
     try {
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+
       const body = req.body as {
         cityName?: string;
         country?: string | null;
@@ -74,10 +106,10 @@ export function createHistoryRouter(): Router {
       const optionalFinite = (val: unknown, min: number, max: number): number | null =>
         isFiniteInRange(val, min, max) ? val : null;
 
-      const log = await createExposureLogForUid(
-        req.user!.uid,
-        req.user!.email || `${req.user!.uid}@aura.local`,
-        req.user!.name,
+      const log = await createLog(
+        authUser.uid,
+        authUser.email || `${authUser.uid}@aura.local`,
+        authUser.name,
         {
           cityName,
           country: body.country ? clampString(body.country, 80) : null,
@@ -100,31 +132,47 @@ export function createHistoryRouter(): Router {
     }
   });
 
-  router.delete('/api/history/logs/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  router.delete('/api/history/logs/:id', authGuard, async (req: AuthRequest, res: Response) => {
     try {
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         res.status(400).json({ error: 'Valid numeric log id is required.' });
         return;
       }
-      const deleted = await deleteExposureLogForUid(req.user!.uid, id);
+      const deleted = await deleteLog(authUser.uid, id);
       res.json({ deleted });
     } catch (error: unknown) {
       sendApiError(res, error, 'Failed to delete exposure log.');
     }
   });
 
-  router.get('/api/history/benchmarks', requireAuth, async (req: AuthRequest, res: Response) => {
+  router.get('/api/history/benchmarks', authGuard, async (req: AuthRequest, res: Response) => {
     try {
-      const runs = await listBenchmarkRunsForUid(req.user!.uid);
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+      const runs = await listBenchmarks(authUser.uid);
       res.json({ runs });
     } catch (error: unknown) {
       sendApiError(res, error, 'Failed to load benchmark runs.');
     }
   });
 
-  router.post('/api/history/benchmarks', requireAuth, async (req: AuthRequest, res: Response) => {
+  router.post('/api/history/benchmarks', authGuard, async (req: AuthRequest, res: Response) => {
     try {
+      const authUser = req.user;
+      if (!authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
+
       const body = req.body as {
         promptTitle?: string;
         averageScore?: number;
@@ -134,13 +182,19 @@ export function createHistoryRouter(): Router {
       };
 
       const promptTitle = clampString(body.promptTitle, 120);
+      const totalCases = body.totalCases;
+      const passedCases = body.passedCases;
+      const averageScore = body.averageScore;
+
       if (
         !promptTitle ||
-        !isFiniteInRange(body.averageScore, 0, 100) ||
-        !Number.isInteger(body.totalCases) ||
-        !isFiniteInRange(body.totalCases, 1, 100) ||
-        !Number.isInteger(body.passedCases) ||
-        !isFiniteInRange(body.passedCases, 0, body.totalCases!)
+        !isFiniteInRange(averageScore, 0, 100) ||
+        typeof totalCases !== 'number' ||
+        !Number.isInteger(totalCases) ||
+        !isFiniteInRange(totalCases, 1, 100) ||
+        typeof passedCases !== 'number' ||
+        !Number.isInteger(passedCases) ||
+        !isFiniteInRange(passedCases, 0, totalCases)
       ) {
         res.status(400).json({ error: 'Invalid benchmark run payload.' });
         return;
@@ -153,15 +207,15 @@ export function createHistoryRouter(): Router {
             ? JSON.stringify(body.resultsSummary)
             : '';
 
-      const run = await createBenchmarkRunForUid(
-        req.user!.uid,
-        req.user!.email || `${req.user!.uid}@aura.local`,
-        req.user!.name,
+      const run = await createBenchmark(
+        authUser.uid,
+        authUser.email || `${authUser.uid}@aura.local`,
+        authUser.name,
         {
           promptTitle,
-          averageScore: body.averageScore,
-          totalCases: body.totalCases!,
-          passedCases: body.passedCases!,
+          averageScore,
+          totalCases,
+          passedCases,
           resultsSummary: rawSummary.slice(0, 20_000),
         }
       );

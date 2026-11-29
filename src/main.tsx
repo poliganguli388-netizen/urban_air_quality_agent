@@ -6,7 +6,7 @@ import { AuthProvider } from './contexts/AuthContext.tsx';
 import './index.css';
 
 // Google Maps Platform Demo Key Quota Defense (Tier 1)
-(window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+window.gm_authFailure = () => {
   window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
 };
 
@@ -19,7 +19,12 @@ console.error = (...args: unknown[]) => {
   }
 };
 
-createRoot(document.getElementById('root')!).render(
+const rootElement = document.getElementById('root');
+if (!rootElement) {
+  throw new Error('Root mount element (#root) was not found in the document.');
+}
+
+createRoot(rootElement).render(
   <StrictMode>
     <ErrorBoundary>
       <AuthProvider>
