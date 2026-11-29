@@ -29,31 +29,19 @@ import type {
   TriggeredAirAlert,
 } from './types/airQuality';
 import {
+  ALERT_PREFS_STORAGE_KEY,
+  getAmbientBackgroundTheme,
+  readStoredAlertPrefs,
+  writeStoredAlertPrefs,
+} from './utils/ambientTheme';
+import { fetchJson } from './utils/apiClient';
+import {
   evaluateThresholdBreach,
   getNotificationPermissionState,
   getThresholdLabel,
   requestBrowserNotificationPermission,
   sendBrowserAirAlert,
 } from './utils/airQualityAlerts';
-
-const ALERT_PREFS_STORAGE_KEY = 'aura_alert_prefs_v1';
-
-function readStoredAlertPrefs(): { enabled: boolean; threshold: AlertThresholdLevel } {
-  try {
-    const raw = localStorage.getItem(ALERT_PREFS_STORAGE_KEY);
-    if (!raw) return { enabled: false, threshold: 'below-moderate' };
-    const parsed = JSON.parse(raw) as { enabled?: unknown; threshold?: unknown };
-    return {
-      enabled: Boolean(parsed.enabled),
-      threshold:
-        parsed.threshold === 'below-good' || parsed.threshold === 'below-moderate'
-          ? parsed.threshold
-          : 'below-moderate',
-    };
-  } catch {
-    return { enabled: false, threshold: 'below-moderate' };
-  }
-}
 
 export default function App() {
   const {
@@ -184,7 +172,7 @@ export default function App() {
       setAdvisoryError(null);
 
       try {
-        const res = await fetch('/api/advisory', {
+        const data = await fetchJson<AuraAdvisoryResponse>('/api/advisory', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -195,11 +183,7 @@ export default function App() {
             customSystemPrompt: targetPrompt,
           }),
         });
-        const data = (await res.json()) as AuraAdvisoryResponse & { error?: string };
         if (reqId !== advisoryRequestIdRef.current) return;
-        if (!res.ok) {
-          throw new Error(data.error || `Server error (${res.status})`);
-        }
         setAdvisory(data);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -233,14 +217,10 @@ export default function App() {
         if (loc.region) params.set('region', loc.region);
         if (loc.country) params.set('country', loc.country);
 
-        const res = await fetch(`/api/air-quality?${params.toString()}`, {
+        const data = await fetchJson<AirQualitySnapshot>(`/api/air-quality?${params.toString()}`, {
           signal: controller.signal,
         });
-        const data = (await res.json()) as AirQualitySnapshot & { error?: string };
         if (reqId !== telemetryRequestIdRef.current) return;
-        if (!res.ok) {
-          throw new Error(data.error || `Telemetry error (${res.status})`);
-        }
         setSnapshot(data);
         setChatMessages([]);
         void generateAdvisory(
@@ -337,12 +317,11 @@ export default function App() {
         const lat = pos.coords.latitude;
         const lon = pos.coords.longitude;
         try {
-          const revRes = await fetch(`/api/reverse-geocode?lat=${lat}&lon=${lon}`);
-          const revData = (await revRes.json()) as {
+          const revData = await fetchJson<{
             name: string;
             region?: string;
             country?: string;
-          };
+          }>(`/api/reverse-geocode?lat=${lat}&lon=${lon}`);
           const loc = {
             name: revData.name || 'Current Location',
             region: revData.region,
@@ -381,7 +360,7 @@ export default function App() {
     setIsChatting(true);
 
     try {
-      const res = await fetch('/api/chat', {
+      const data = await fetchJson<{ reply?: string; timestamp?: string }>('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -392,10 +371,6 @@ export default function App() {
           customSystemPrompt: systemPrompt,
         }),
       });
-      const data = (await res.json()) as { reply?: string; timestamp?: string; error?: string };
-      if (!res.ok) {
-        throw new Error(data.error || 'Chat request failed');
-      }
       setChatMessages([
         ...nextHistory,
         {
@@ -442,14 +417,7 @@ export default function App() {
   // Persist alert preferences locally and in Firestore when signed in
   const persistAlertPrefs = useCallback(
     (nextEnabled: boolean, nextThreshold: AlertThresholdLevel) => {
-      try {
-        localStorage.setItem(
-          ALERT_PREFS_STORAGE_KEY,
-          JSON.stringify({ enabled: nextEnabled, threshold: nextThreshold })
-        );
-      } catch {
-        // Ignore storage errors
-      }
+      writeStoredAlertPrefs(nextEnabled, nextThreshold);
       if (user) {
         void syncAlertPreferences(nextEnabled, nextThreshold).catch((err) =>
           console.error('Failed to sync alert preferences:', err)
@@ -579,42 +547,10 @@ export default function App() {
     setRecentAlerts((prev) => [alertRecord, ...prev].slice(0, 5));
   }, [alertsEnabled, alertThreshold, snapshot]);
 
-  const ambientBackgroundTheme = useMemo(() => {
-    const aqi = snapshot?.usAqi;
-    if (aqi === null || aqi === undefined) {
-      return {
-        wash: 'from-sky-400/18 via-cyan-300/8 to-transparent dark:from-sky-500/15 dark:via-indigo-500/8 dark:to-transparent',
-        orbTop: 'bg-sky-400/20 dark:bg-sky-500/15',
-        orbBottom: 'bg-indigo-400/15 dark:bg-cyan-500/12',
-      };
-    }
-    if (aqi <= 50) {
-      return {
-        wash: 'from-emerald-400/18 via-teal-300/10 to-transparent dark:from-emerald-500/16 dark:via-teal-500/8 dark:to-transparent',
-        orbTop: 'bg-emerald-400/22 dark:bg-emerald-500/16',
-        orbBottom: 'bg-sky-400/18 dark:bg-cyan-500/12',
-      };
-    }
-    if (aqi <= 100) {
-      return {
-        wash: 'from-amber-400/18 via-sky-300/8 to-transparent dark:from-amber-500/15 dark:via-sky-500/7 dark:to-transparent',
-        orbTop: 'bg-amber-400/22 dark:bg-amber-500/16',
-        orbBottom: 'bg-sky-400/16 dark:bg-indigo-500/12',
-      };
-    }
-    if (aqi <= 150) {
-      return {
-        wash: 'from-orange-400/20 via-amber-300/10 to-transparent dark:from-orange-500/18 dark:via-amber-500/8 dark:to-transparent',
-        orbTop: 'bg-orange-400/22 dark:bg-orange-500/16',
-        orbBottom: 'bg-amber-400/18 dark:bg-rose-500/12',
-      };
-    }
-    return {
-      wash: 'from-rose-500/20 via-fuchsia-400/10 to-transparent dark:from-rose-500/18 dark:via-fuchsia-500/10 dark:to-transparent',
-      orbTop: 'bg-rose-400/22 dark:bg-rose-500/16',
-      orbBottom: 'bg-fuchsia-400/18 dark:bg-purple-500/14',
-    };
-  }, [snapshot?.usAqi]);
+  const ambientBackgroundTheme = useMemo(
+    () => getAmbientBackgroundTheme(snapshot?.usAqi),
+    [snapshot?.usAqi]
+  );
 
   return (
     <div className="min-h-screen aura-canvas-bg text-slate-900 dark:text-slate-100 flex flex-col transition-colors relative overflow-x-clip">
@@ -689,7 +625,10 @@ export default function App() {
                 className="px-4 py-3 text-xs bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300/80 dark:border-amber-700/50 text-amber-950 dark:text-amber-200 rounded-2xl flex items-start justify-between gap-4 shadow-xs animate-aura-enter"
               >
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <AlertTriangle
+                    aria-hidden="true"
+                    className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5"
+                  />
                   <div className="space-y-0.5 min-w-0">
                     <p className="font-semibold">
                       {activeAlertBanner.isTest ? 'Test Alert · ' : 'Air Quality Threshold Alert · '}

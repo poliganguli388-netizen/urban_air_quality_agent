@@ -12,6 +12,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import type { AirQualitySnapshot, DemographicProfile } from '../types/airQuality';
+import { fetchJson } from '../utils/apiClient';
+import { base64Pcm16ToFloat32, float32ToPcm16Base64 } from '../utils/audioPcm';
 import { sanitizeExternalUrl } from '../utils/validation';
 
 interface VoiceAndSearchPanelProps {
@@ -29,36 +31,6 @@ interface GroundedAlertResponse {
   summary: string;
   sources: Array<{ title: string; uri: string }>;
   searchedAt: string;
-}
-
-function float32ToPcm16Base64(float32: Float32Array): string {
-  const int16 = new Int16Array(float32.length);
-  for (let i = 0; i < float32.length; i++) {
-    const s = Math.max(-1, Math.min(1, float32[i]));
-    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-  }
-  const bytes = new Uint8Array(int16.buffer);
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function base64Pcm16ToFloat32(base64: string): Float32Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  const view = new DataView(bytes.buffer);
-  const sampleCount = Math.floor(bytes.byteLength / 2);
-  const out = new Float32Array(sampleCount);
-  for (let i = 0; i < sampleCount; i++) {
-    out[i] = view.getInt16(i * 2, true) / 32768;
-  }
-  return out;
 }
 
 export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPanelProps) {
@@ -344,7 +316,7 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
       setIsSearching(true);
       setSearchError(null);
       try {
-        const res = await fetch('/api/search-alerts', {
+        const data = await fetchJson<GroundedAlertResponse>('/api/search-alerts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -355,10 +327,6 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
             customQuery: overrideQuery ?? searchQuery,
           }),
         });
-        const data = (await res.json()) as GroundedAlertResponse & { error?: string };
-        if (!res.ok) {
-          throw new Error(data.error || `Search error (${res.status})`);
-        }
         setAlertData(data);
       } catch (err) {
         setSearchError(err instanceof Error ? err.message : 'Live environmental search failed.');
@@ -515,7 +483,11 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
 
         {/* Optional text prompt inside live voice session */}
         <form onSubmit={handleSendTextNudge} className="flex items-center gap-2">
+          <label htmlFor="voice-text-nudge" className="sr-only">
+            Send text prompt to live voice advisor
+          </label>
           <input
+            id="voice-text-nudge"
             type="text"
             value={textNudge}
             onChange={(e) => setTextNudge(e.target.value)}
@@ -532,7 +504,7 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
             disabled={liveStatus !== 'connected' || !textNudge.trim()}
             className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-sky-500 dark:hover:bg-sky-400 dark:text-slate-950 disabled:opacity-50 rounded-xl cursor-pointer"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5" aria-hidden="true" />
             Send
           </button>
         </form>
@@ -542,7 +514,7 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
       <div className="lg:col-span-6 aura-card p-5 sm:p-6 space-y-4">
         <div>
           <h2 className="font-display text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             Live Local Environmental News & Alerts
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -558,8 +530,15 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
           className="flex items-center gap-2"
         >
           <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search
+              aria-hidden="true"
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+            />
+            <label htmlFor="grounded-search-input" className="sr-only">
+              Search local environmental alerts
+            </label>
             <input
+              id="grounded-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -572,7 +551,11 @@ export function VoiceAndSearchPanel({ snapshot, demographic }: VoiceAndSearchPan
             disabled={isSearching || !snapshot}
             className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-xl cursor-pointer shrink-0 shadow-xs"
           >
-            {isSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+            {isSearching ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
             Search Web
           </button>
         </form>

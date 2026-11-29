@@ -260,7 +260,7 @@ export function VitalKpiStrip({
               className="transition-all duration-700 ease-out"
             />
           </svg>
-          <Gauge className={`w-4 h-4 absolute ${aqiTheme.iconColor}`} />
+          <Gauge aria-hidden="true" className={`w-4 h-4 absolute ${aqiTheme.iconColor}`} />
         </div>
       </div>
 
@@ -296,11 +296,11 @@ export function VitalKpiStrip({
               }`}
             >
               {domDelta > 0.2 ? (
-                <ArrowUp className="w-3 h-3" />
+                <ArrowUp aria-hidden="true" className="w-3 h-3" />
               ) : domDelta < -0.2 ? (
-                <ArrowDown className="w-3 h-3" />
+                <ArrowDown aria-hidden="true" className="w-3 h-3" />
               ) : (
-                <Minus className="w-3 h-3" />
+                <Minus aria-hidden="true" className="w-3 h-3" />
               )}
               {domDelta > 0 ? `+${domDelta}` : domDelta}
             </span>
@@ -430,6 +430,7 @@ export function VitalKpiStrip({
           </span>
           <button
             type="button"
+            aria-pressed={alertsEnabled}
             onClick={onToggleAlerts}
             className="text-xs font-semibold text-sky-700 dark:text-sky-400 hover:text-sky-600 dark:hover:text-sky-300 hover:underline cursor-pointer whitespace-nowrap"
           >
@@ -439,6 +440,7 @@ export function VitalKpiStrip({
 
         <div className="relative mt-1.5 flex items-center gap-2.5">
           <span
+            aria-hidden="true"
             className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
               !alertsEnabled
                 ? 'bg-slate-100 dark:bg-white/[0.06] text-slate-400'
@@ -471,7 +473,7 @@ export function VitalKpiStrip({
               : 'Within Threshold'}
           </span>
           {alertsEnabled && (
-            <BellRing className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 ml-auto shrink-0" />
+            <BellRing aria-hidden="true" className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 ml-auto shrink-0" />
           )}
         </div>
 

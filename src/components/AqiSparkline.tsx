@@ -1,5 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { HourlyPoint } from '../types/airQuality';
+import { getNextScrubIndex } from '../utils/chartHelpers';
+import { formatShortHour } from '../utils/formatting';
 import { build6HourAqiSeries, type SparklinePoint } from '../utils/validation';
 
 interface AqiSparklineProps {
@@ -9,19 +11,6 @@ interface AqiSparklineProps {
   observedAt: string;
   strokeStart: string;
   strokeEnd: string;
-}
-
-function formatShortHour(iso: string): string {
-  try {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) {
-      const m = iso.match(/T(\d{2}:\d{2})/);
-      return m ? m[1] : '';
-    }
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  } catch {
-    return '';
-  }
 }
 
 function buildSmoothPath(coords: Array<{ x: number; y: number }>): string {
@@ -125,24 +114,10 @@ export function AqiSparkline({
 
   const handleKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
     if (coords.length < 2) return;
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setHoverIndex((prev) =>
-        prev === null ? 0 : Math.min(coords.length - 1, prev + 1)
-      );
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setHoverIndex((prev) =>
-        prev === null ? coords.length - 1 : Math.max(0, prev - 1)
-      );
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      setHoverIndex(0);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      setHoverIndex(coords.length - 1);
-    } else if (e.key === 'Escape') {
-      setHoverIndex(null);
+    const nextIdx = getNextScrubIndex(hoverIndex, coords.length, e.key);
+    if (nextIdx !== undefined) {
+      if (e.key !== 'Escape') e.preventDefault();
+      setHoverIndex(nextIdx);
     }
   };
 

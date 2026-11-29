@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import type { AirQualitySnapshot, AuraAdvisoryResponse, DemographicProfile } from '../types/airQuality';
+import { fetchJson } from '../utils/apiClient';
 
 interface WorkspaceHistoryViewProps {
   snapshot: AirQualitySnapshot | null;
@@ -160,7 +161,7 @@ export function WorkspaceHistoryView({
     try {
       const token = await getIdToken();
       if (!token) throw new Error('Authentication session expired.');
-      const res = await fetch('/api/history/logs', {
+      await fetchJson<{ log: ExposureLogRow }>('/api/history/logs', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -184,8 +185,6 @@ export function WorkspaceHistoryView({
             `${snapshot.category} air quality (${snapshot.dominantPollutant.symbol})`,
         }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Failed to record exposure log.');
       setStatusNote(`Logged ${snapshot.location.name} exposure check-in.`);
       await loadSqlHistory();
     } catch (err) {
@@ -223,7 +222,9 @@ export function WorkspaceHistoryView({
           Connect your Google account to pin monitored cities across devices, archive Aura health advisories, and keep a personal log of AQI exposure and Prompt Lab benchmark runs.
         </p>
         {authError && (
-          <div className="text-xs text-rose-600 dark:text-rose-400">{authError}</div>
+          <div role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+            {authError}
+          </div>
         )}
         <button
           type="button"
@@ -299,14 +300,21 @@ export function WorkspaceHistoryView({
       </div>
 
       {statusNote && (
-        <div className="px-4 py-2.5 text-xs bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 rounded-2xl flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-4 py-2.5 text-xs bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300 rounded-2xl flex items-center gap-2"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{statusNote}</span>
         </div>
       )}
 
       {historyError && (
-        <div className="px-4 py-2.5 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 rounded-lg">
+        <div
+          role="alert"
+          className="px-4 py-2.5 text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 rounded-lg"
+        >
           {historyError}
         </div>
       )}
@@ -420,13 +428,16 @@ export function WorkspaceHistoryView({
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
+                  <caption className="sr-only">
+                    Personal environmental exposure check-in log
+                  </caption>
                   <thead>
                     <tr className="border-b border-slate-200/80 dark:border-white/[0.08] text-[11px] uppercase tracking-wider text-slate-500">
-                      <th className="py-2 pr-3">City</th>
-                      <th className="py-2 pr-3">US AQI</th>
-                      <th className="py-2 pr-3">Pollutant</th>
-                      <th className="py-2 pr-3">Profile & Activity</th>
-                      <th className="py-2 text-right">Action</th>
+                      <th scope="col" className="py-2 pr-3">City</th>
+                      <th scope="col" className="py-2 pr-3">US AQI</th>
+                      <th scope="col" className="py-2 pr-3">Pollutant</th>
+                      <th scope="col" className="py-2 pr-3">Profile & Activity</th>
+                      <th scope="col" className="py-2 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">

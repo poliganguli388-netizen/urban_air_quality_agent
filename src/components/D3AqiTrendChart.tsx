@@ -3,6 +3,8 @@ import * as d3 from 'd3';
 import { ArrowDown, ArrowUp, Minus } from 'lucide-react';
 import { getAqiMeta } from '../constants/auraDefaults';
 import type { HourlyPoint } from '../types/airQuality';
+import { getNextScrubIndex } from '../utils/chartHelpers';
+import { formatShortHour } from '../utils/formatting';
 
 interface D3AqiTrendChartProps {
   hourly: HourlyPoint[];
@@ -108,9 +110,6 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
     };
   }, [parsedPoints, validAqiPoints, innerW, innerH]);
 
-  const formatTimeLabel = (date: Date) =>
-    date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-
   if (!chartModel) {
     return (
       <div className="p-5 sm:p-6">
@@ -132,21 +131,10 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
   };
 
   const handleChartKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (parsedPoints.length === 0) return;
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setHoverIdx((prev) => (prev === null ? 0 : Math.min(parsedPoints.length - 1, prev + 1)));
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setHoverIdx((prev) => (prev === null ? parsedPoints.length - 1 : Math.max(0, prev - 1)));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      setHoverIdx(0);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      setHoverIdx(parsedPoints.length - 1);
-    } else if (e.key === 'Escape') {
-      setHoverIdx(null);
+    const nextIdx = getNextScrubIndex(hoverIdx, parsedPoints.length, e.key);
+    if (nextIdx !== undefined) {
+      if (e.key !== 'Escape') e.preventDefault();
+      setHoverIdx(nextIdx);
     }
   };
 
@@ -190,7 +178,7 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
           <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
             Range {Math.round(chartModel.minObserved)}–{Math.round(chartModel.maxObserved)} US AQI
             <span aria-hidden="true" className="mx-1.5">·</span>
-            Peak {formatTimeLabel(chartModel.peakPt.date)}
+            Peak {formatShortHour(chartModel.peakPt.date)}
           </p>
         </div>
 
@@ -204,11 +192,11 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
           }`}
         >
           {patternStatus === 'improving' ? (
-            <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+            <ArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           ) : patternStatus === 'deteriorating' ? (
-            <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+            <ArrowUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           ) : (
-            <Minus className="w-3.5 h-3.5 shrink-0" />
+            <Minus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           )}
           <span>
             {patternStatus === 'improving'
@@ -226,7 +214,7 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
         className="aura-subcard px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums"
       >
         <span className="text-slate-600 dark:text-slate-300">
-          {hoverIdx !== null ? 'Selected' : 'Start'} {formatTimeLabel(activePoint.date)}
+          {hoverIdx !== null ? 'Selected' : 'Start'} {formatShortHour(activePoint.date)}
         </span>
         <div className="flex items-center gap-3">
           <span className="font-semibold text-slate-900 dark:text-white">
@@ -428,7 +416,7 @@ export function D3AqiTrendChart({ hourly, currentAqi }: D3AqiTrendChartProps) {
               textAnchor="middle"
               className="fill-slate-400 dark:fill-slate-500 text-[9px] font-mono tabular-nums"
             >
-              {formatTimeLabel(tickDate)}
+              {formatShortHour(tickDate)}
             </text>
           ))}
 

@@ -1,5 +1,7 @@
 import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { HourlyPoint } from '../types/airQuality';
+import { getNextScrubIndex } from '../utils/chartHelpers';
+import { formatShortHour } from '../utils/formatting';
 
 interface HourlyForecastChartProps {
   hourly: HourlyPoint[];
@@ -97,28 +99,11 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
 
   const { maxAqi, xFor, yAqi, aqiPath, aqiAreaPath, overlayPath, bestCoord, peakCoord } = geometry;
 
-  const formatHour = (iso: string) => {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso.slice(11, 16);
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-  };
-
   const handleChartKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (hourly.length === 0) return;
-    if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setHoverIdx((prev) => (prev === null ? 0 : Math.min(hourly.length - 1, prev + 1)));
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setHoverIdx((prev) => (prev === null ? hourly.length - 1 : Math.max(0, prev - 1)));
-    } else if (e.key === 'Home') {
-      e.preventDefault();
-      setHoverIdx(0);
-    } else if (e.key === 'End') {
-      e.preventDefault();
-      setHoverIdx(hourly.length - 1);
-    } else if (e.key === 'Escape') {
-      setHoverIdx(null);
+    const nextIdx = getNextScrubIndex(hoverIdx, hourly.length, e.key);
+    if (nextIdx !== undefined) {
+      if (e.key !== 'Escape') e.preventDefault();
+      setHoverIdx(nextIdx);
     }
   };
 
@@ -157,7 +142,7 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
           </h2>
           <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
             {bestCoord && peakCoord
-              ? `Best window ${formatHour(bestCoord.pt.time)} (AQI ${bestCoord.pt.usAqi}) · Peak ${formatHour(peakCoord.pt.time)} (AQI ${peakCoord.pt.usAqi})`
+              ? `Best window ${formatShortHour(bestCoord.pt.time)} (AQI ${bestCoord.pt.usAqi}) · Peak ${formatShortHour(peakCoord.pt.time)} (AQI ${peakCoord.pt.usAqi})`
               : 'Hourly AQI trajectory'}
           </p>
         </div>
@@ -212,7 +197,7 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
         className="aura-subcard mb-2 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums"
       >
         <span className="text-slate-600 dark:text-slate-300">
-          {hoverIdx !== null ? `Probe ${formatHour(activePoint.time)}` : `Now ${formatHour(activePoint.time)}`}
+          {hoverIdx !== null ? `Probe ${formatShortHour(activePoint.time)}` : `Now ${formatShortHour(activePoint.time)}`}
         </span>
         <div className="flex items-center gap-4">
           <span className="text-sky-700 dark:text-sky-400 font-semibold">
@@ -369,7 +354,7 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
                 textAnchor="middle"
                 className="fill-slate-400 dark:fill-slate-500 text-[9px] font-mono"
               >
-                {formatHour(pt.time)}
+                {formatShortHour(pt.time)}
               </text>
             );
           })}
@@ -405,7 +390,7 @@ export function HourlyForecastChart({ hourly }: HourlyForecastChartProps) {
         </div>
         {bestCoord && peakCoord && (
           <span className="text-slate-600 dark:text-slate-300">
-            Cleanest hour: {formatHour(bestCoord.pt.time)} · Avoid peak: {formatHour(peakCoord.pt.time)}
+            Cleanest hour: {formatShortHour(bestCoord.pt.time)} · Avoid peak: {formatShortHour(peakCoord.pt.time)}
           </span>
         )}
       </div>

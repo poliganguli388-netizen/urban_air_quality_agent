@@ -5,6 +5,7 @@ import type {
   TriggeredAirAlert,
 } from '../types/airQuality';
 import { evaluateThresholdBreach } from '../utils/airQualityAlerts';
+import { formatClockTime } from '../utils/formatting';
 
 interface AirQualityAlertPanelProps {
   snapshot: AirQualitySnapshot | null;
@@ -48,6 +49,7 @@ export function AirQualityAlertPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-2.5 min-w-0">
             <span
+              aria-hidden="true"
               className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
                 alertsEnabled && breached
                   ? 'bg-gradient-to-br from-amber-500 to-orange-500 text-white'
@@ -135,6 +137,7 @@ export function AirQualityAlertPanel({
           >
             <button
               type="button"
+              aria-pressed={alertThreshold === 'below-good'}
               onClick={() => onThresholdChange('below-good')}
               className={`px-3 py-2 text-xs font-medium rounded-lg transition-all text-left cursor-pointer border ${
                 alertThreshold === 'below-good'
@@ -153,6 +156,7 @@ export function AirQualityAlertPanel({
 
             <button
               type="button"
+              aria-pressed={alertThreshold === 'below-moderate'}
               onClick={() => onThresholdChange('below-moderate')}
               className={`px-3 py-2 text-xs font-medium rounded-lg transition-all text-left cursor-pointer border ${
                 alertThreshold === 'below-moderate'
@@ -172,7 +176,11 @@ export function AirQualityAlertPanel({
         </div>
 
         {alertsEnabled && permissionState === 'denied' && (
-          <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 rounded-xl px-3 py-2">
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 rounded-xl px-3 py-2"
+          >
             Browser notifications are blocked in site settings. Allow notifications for this site to receive desktop popups; in-app alert banners remain active.
           </p>
         )}
@@ -188,18 +196,9 @@ export function AirQualityAlertPanel({
             </span>
             <span className="font-mono tabular-nums">{recentAlerts.length} logged</span>
           </div>
-          <ul className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+          <ul aria-live="polite" className="divide-y divide-slate-100 dark:divide-white/[0.06]">
             {recentAlerts.slice(0, 4).map((item) => {
-              const timeStr = (() => {
-                try {
-                  return new Date(item.triggeredAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                } catch {
-                  return '';
-                }
-              })();
+              const timeStr = formatClockTime(item.triggeredAt);
               return (
                 <li key={item.id} className="py-2 flex items-start justify-between gap-3 text-xs">
                   <div className="min-w-0">

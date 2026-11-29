@@ -96,12 +96,15 @@ export function EpaReferenceView() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
+            <caption className="sr-only">
+              US EPA Air Quality Index categories and protective health guidance
+            </caption>
             <thead>
               <tr className="border-b border-slate-200/75 dark:border-white/[0.08] bg-slate-50/90 dark:bg-[#0B0F18] text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                <th className="py-3 px-5">AQI Range</th>
-                <th className="py-3 px-5">Category</th>
-                <th className="py-3 px-5">General Population</th>
-                <th className="py-3 px-5">Sensitive Groups</th>
+                <th scope="col" className="py-3 px-5">AQI Range</th>
+                <th scope="col" className="py-3 px-5">Category</th>
+                <th scope="col" className="py-3 px-5">General Population</th>
+                <th scope="col" className="py-3 px-5">Sensitive Groups</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 dark:divide-white/[0.06] text-xs">

@@ -2,6 +2,7 @@ import { useId } from 'react';
 import { ArrowDown, ArrowUp, Minus, RefreshCw } from 'lucide-react';
 import { getAqiMeta } from '../constants/auraDefaults';
 import type { AirQualitySnapshot, HourlyPoint } from '../types/airQuality';
+import { formatClockTime, formatCoordinates } from '../utils/formatting';
 import { D3AqiTrendChart } from './D3AqiTrendChart';
 
 interface TelemetryPanelProps {
@@ -244,15 +245,7 @@ export function TelemetryPanel({ snapshot, isLoading, error, onRefresh }: Teleme
   const tipX = 60 + arcRadius * Math.cos(theta);
   const tipY = 58 - arcRadius * Math.sin(theta);
 
-  const formattedTime = (() => {
-    try {
-      const d = new Date(snapshot.observedAt);
-      if (Number.isNaN(d.getTime())) return snapshot.observedAt;
-      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch {
-      return snapshot.observedAt;
-    }
-  })();
+  const formattedTime = formatClockTime(snapshot.observedAt);
 
   return (
     <div className="aura-card overflow-hidden divide-y divide-slate-200/75 dark:divide-white/[0.08]">
@@ -275,12 +268,7 @@ export function TelemetryPanel({ snapshot, isLoading, error, onRefresh }: Teleme
               {snapshot.location.country ? `, ${snapshot.location.country}` : ''}
             </h1>
             <p className="mt-1 text-xs font-mono tabular-nums text-slate-400">
-              <span>
-                {Math.abs(snapshot.location.latitude).toFixed(2)}°
-                {snapshot.location.latitude >= 0 ? 'N' : 'S'},{' '}
-                {Math.abs(snapshot.location.longitude).toFixed(2)}°
-                {snapshot.location.longitude >= 0 ? 'E' : 'W'}
-              </span>
+              <span>{formatCoordinates(snapshot.location.latitude, snapshot.location.longitude)}</span>
               <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
               <span>Observed {formattedTime}</span>
               <span aria-hidden="true" className="mx-1.5 text-slate-600">·</span>
@@ -558,11 +546,11 @@ export function TelemetryPanel({ snapshot, isLoading, error, onRefresh }: Teleme
                       }`}
                     >
                       {trend.direction === 'up' ? (
-                        <ArrowUp className="w-3 h-3 shrink-0" />
+                        <ArrowUp className="w-3 h-3 shrink-0" aria-hidden="true" />
                       ) : trend.direction === 'down' ? (
-                        <ArrowDown className="w-3 h-3 shrink-0" />
+                        <ArrowDown className="w-3 h-3 shrink-0" aria-hidden="true" />
                       ) : (
-                        <Minus className="w-3 h-3 shrink-0" />
+                        <Minus className="w-3 h-3 shrink-0" aria-hidden="true" />
                       )}
                       <span>
                         {trend.delta > 0 ? `+${trend.delta.toFixed(1)}` : trend.delta.toFixed(1)}

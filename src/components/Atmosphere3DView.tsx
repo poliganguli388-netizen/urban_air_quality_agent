@@ -462,28 +462,35 @@ export function Atmosphere3DView({ snapshot }: Atmosphere3DViewProps) {
             </span>
           )}
         </div>
-        <div className="text-xs text-sky-300 font-medium truncate max-w-md">
+        <div aria-live="polite" className="text-xs text-sky-300 font-medium truncate max-w-md">
           {inspectedTarget}
         </div>
       </div>
 
       {/* WebGL Canvas Mount */}
-      <div className="relative w-full h-[520px] bg-slate-950">
+      <div
+        role="region"
+        aria-label="Interactive 3D atmospheric plume visualization"
+        className="relative w-full h-[520px] bg-slate-950"
+      >
         <div ref={mountRef} className="w-full h-full" />
 
         {/* Legend (opaque solid card, no backdrop-filter over WebGL) */}
-        <div className="absolute top-3 left-3 bg-[#121723] border border-white/10 rounded-xl px-3.5 py-2.5 text-[11px] text-slate-200 space-y-1 pointer-events-none">
+        <div
+          aria-label="Pollutant plume color legend"
+          className="absolute top-3 left-3 bg-[#121723] border border-white/10 rounded-xl px-3.5 py-2.5 text-[11px] text-slate-200 space-y-1 pointer-events-none"
+        >
           <div className="font-semibold text-white">Pollutant Plume Key</div>
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
+            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
             <span>PM2.5 Fine Particulates ({snapshot?.pollutants.pm2_5 ?? '—'} µg/m³)</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
+            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
             <span>Ozone O₃ Photochemical ({snapshot?.pollutants.ozone ?? '—'} µg/m³)</span>
           </div>
           <div className="flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-500 inline-block" />
+            <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full bg-purple-500 inline-block" />
             <span>NO₂ Traffic Plume ({snapshot?.pollutants.nitrogen_dioxide ?? '—'} µg/m³)</span>
           </div>
         </div>
@@ -493,30 +500,35 @@ export function Atmosphere3DView({ snapshot }: Atmosphere3DViewProps) {
       <div className="bg-[#121723] border-t border-white/[0.08] px-5 py-3">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-300 inline-flex items-center gap-1.5">
-            <Wind className="w-3.5 h-3.5 text-sky-400" />
+            <Wind className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
             Dispersion Controls · Wind {snapshot?.weather.windSpeed ?? '—'} km/h @{' '}
             {snapshot?.weather.windDirection ?? '—'}°
           </span>
           <button
             type="button"
+            aria-expanded={dockOpen}
+            aria-controls="atmosphere-3d-dock"
             onClick={() => setDockOpen((o) => !o)}
             className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
           >
             {dockOpen ? (
               <>
-                Collapse <ChevronDown className="w-3.5 h-3.5" />
+                Collapse <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
               </>
             ) : (
               <>
-                Expand <ChevronUp className="w-3.5 h-3.5" />
+                Expand <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
               </>
             )}
           </button>
         </div>
 
         {dockOpen && (
-          <div className="mt-2.5 pt-2.5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            id="atmosphere-3d-dock"
+            className="mt-2.5 pt-2.5 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3"
+          >
+            <div role="group" aria-label="Pollutant plume layer filter" className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: 'all', label: 'All Pollutants' },
@@ -528,6 +540,7 @@ export function Atmosphere3DView({ snapshot }: Atmosphere3DViewProps) {
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={layer === item.id}
                   onClick={() => setLayer(item.id)}
                   className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors cursor-pointer ${
                     layer === item.id
@@ -543,6 +556,7 @@ export function Atmosphere3DView({ snapshot }: Atmosphere3DViewProps) {
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                aria-pressed={windBoost > 1}
                 onClick={() => setWindBoost((w) => (w === 1 ? 2.2 : 1))}
                 className={`px-3 py-1.5 text-xs font-semibold rounded-xl border cursor-pointer ${
                   windBoost > 1
@@ -557,7 +571,7 @@ export function Atmosphere3DView({ snapshot }: Atmosphere3DViewProps) {
                 onClick={handleResetCamera}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-white/[0.08] bg-[#0B0F18] text-slate-300 hover:bg-white/[0.06] cursor-pointer"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 Reset View
               </button>
             </div>

@@ -21,6 +21,8 @@ import type {
   ChatMessage,
   DemographicProfile,
 } from '../types/airQuality';
+import { fetchJson } from '../utils/apiClient';
+import { formatClockTime } from '../utils/formatting';
 
 interface AdvisoryPanelProps {
   snapshot: AirQualitySnapshot | null;
@@ -78,7 +80,7 @@ export function AdvisoryPanel({
     setIsComparing(true);
     setCompareError(null);
     try {
-      const res = await fetch('/api/advisory', {
+      const data = await fetchJson<AuraAdvisoryResponse>('/api/advisory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -88,8 +90,6 @@ export function AdvisoryPanel({
           customSystemPrompt: systemPrompt,
         }),
       });
-      const data = (await res.json()) as AuraAdvisoryResponse & { error?: string };
-      if (!res.ok) throw new Error(data.error || 'Comparison failed');
       setCompareAdvisory(data);
     } catch (err) {
       setCompareError(err instanceof Error ? err.message : 'Comparison failed.');
@@ -130,7 +130,7 @@ export function AdvisoryPanel({
       <section className="aura-card p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <div className="flex items-center gap-2.5">
-            <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-cyan-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+            <span aria-hidden="true" className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500 to-cyan-500 text-white flex items-center justify-center shrink-0 shadow-xs">
               <UserCheck className="w-4 h-4" />
             </span>
             <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -231,12 +231,7 @@ export function AdvisoryPanel({
                 <span aria-hidden="true" className="mx-1.5">·</span>
                 <span>{advisory.model}</span>
                 <span aria-hidden="true" className="mx-1.5">·</span>
-                <span>
-                  {new Date(advisory.generatedAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
+                <span>{formatClockTime(advisory.generatedAt)}</span>
               </p>
             )}
           </div>
@@ -567,12 +562,7 @@ export function AdvisoryPanel({
               >
                 <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400 mb-1">
                   <span>{msg.role === 'user' ? 'Resident' : 'Aura Advisor'}</span>
-                  <span>
-                    {new Date(msg.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
+                  <span>{formatClockTime(msg.timestamp)}</span>
                 </div>
                 <p className="whitespace-pre-wrap">{msg.content}</p>
               </div>
